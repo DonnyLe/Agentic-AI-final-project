@@ -231,3 +231,23 @@ async def test_interactive_runs_are_capped_but_batches_queue() -> None:
 
     await services.runs.start("K-063", queue=True)
     await services.runs.wait_all()
+
+
+async def test_eval_runner_builds_table_and_reuses_runs(tmp_path: Path) -> None:
+    from kangaroo.eval import evaluate, to_markdown
+
+    app = create_app(await make_services(t1_script()), settings(), frontend_dist=tmp_path)
+    transport = httpx.ASGITransport(app)
+
+    async with app.router.lifespan_context(app):
+        rows = await evaluate("http://test", "", ["K-012"], fresh=False, transport=transport)
+        # The scripted models are used up, so a second batch would fail: this must reuse.
+        again = await evaluate("http://test", "", ["K-012"], fresh=False, transport=transport)
+
+    assert [(r.golden, r.label, r.match) for r in rows] == [("T1 R1.1", "T1 R1.1", True)]
+    assert again[0].evaluation_id == rows[0].evaluation_id
+
+    markdown = to_markdown(rows)
+
+    assert "| K-012 | T1 violation | `T1 R1.1` | `T1 R1.1` | yes |" in markdown
+    assert "**1/1** exact label matches" in markdown
