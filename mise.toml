@@ -46,6 +46,13 @@ run = "bun run dev"
 description = "API and UI together"
 depends = ["dev:api", "dev:web"]
 
+# --- Eval -------------------------------------------------------------------
+
+[tasks.eval]
+description = "Run golden cases through the API and write docs/alpha_eval.md (args: --base-url, --token, --cases, --fresh)"
+dir = "app"
+run = "uv run python -m kangaroo.eval"
+
 # --- Database: dev (local Postgres) -----------------------------------------
 
 [tasks."db:dev:migrate:up"]

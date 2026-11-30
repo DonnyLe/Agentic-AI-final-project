@@ -1,3 +1,13 @@
+# Alpha evaluation
+
+- Date: 2026-11-22
+- Commit: `3bc7d5b`
+- Models:
+  - intake: `nvidia/nemotron-3.5-lightning:free`
+  - supervisor: `nvidia/nemotron-3.5-lightning:free`
+  - evidence: `nvidia/nemotron-3.5-lightning:free`
+  - adjudicator: `nvidia/nemotron-3.5-lightning:free`
+
 | Case | Category | Golden | Kangaroo | Match | Proposed action | Flags |
 |---|---|---|---|---|---|---|
 | K-002 | T1 clean | `none` | `none` | yes | Save the internal note as written (T1 records need no approval). | — |

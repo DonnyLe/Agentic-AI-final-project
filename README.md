@@ -10,7 +10,16 @@ reviewer's decision; nothing is executed.
 - `app/`: Python backend (FastAPI, LangGraph, SQLAlchemy + Alembic, Postgres)
 - `frontend/`: React reviewer UI (Vite, Tailwind)
 - `data/`: FP2 policy, corpus and golden labels
-- `docs/`: plans, alpha eval results, model comparison
+- `docs/`: plans and alpha eval results
+
+## Scope of this release
+
+This alpha covers T1 (record) and T2 (ticket) actions only. T3 (coordination) and
+T4 (code change) are out of scope for this release and will be completed in a later
+version. The policy needs evidence for them that the alpha can't collect yet: live
+calendar availability for T3, and the exact diff plus sandbox test results for T4.
+Until then, intake classifies the action and code sends any T3/T4 case straight to
+`unsupported` without asking a model, so a human reviewer handles it.
 
 ## Prerequisites
 
