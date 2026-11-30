@@ -128,6 +128,7 @@ def make_evidence(models: ModelProvider, policy: Policy) -> Node:
         return {
             "findings": [*state.findings, *report.findings],
             "rounds": state.rounds + 1,
+            "evidence_request": None,
             "flags": flags,
         }
 
