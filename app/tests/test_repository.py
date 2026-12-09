@@ -20,12 +20,15 @@ from kangaroo.db.tables import (
     CaseRow,
     EvaluationRow,
     GoldenLabelRow,
+    PrecedentRow,
     ReviewerDecisionRow,
+    SimulatedActionRow,
     TraceEventRow,
 )
 from kangaroo.models.case import Case
 from kangaroo.models.decision import Decision, ProposedAction, Restrictiveness, Verdict
 from kangaroo.models.golden import GoldenLabel
+from kangaroo.models.precedent import Precedent
 from kangaroo.models.trace import TraceEvent, TraceKind
 
 LIVE = os.environ.get("KANGAROO_LIVE") == "1"
@@ -56,6 +59,10 @@ async def contract_repo(request: pytest.FixtureRequest) -> AsyncIterator[Reposit
         await conn.execute(
             delete(ReviewerDecisionRow).where(ReviewerDecisionRow.evaluation_id.in_(eval_ids))
         )
+        await conn.execute(
+            delete(SimulatedActionRow).where(SimulatedActionRow.evaluation_id.in_(eval_ids))
+        )
+        await conn.execute(delete(PrecedentRow).where(PrecedentRow.case_id.like("TEST-%")))
         await conn.execute(delete(EvaluationRow).where(test_evals))
         await conn.execute(delete(GoldenLabelRow).where(GoldenLabelRow.case_id.like("TEST-%")))
         await conn.execute(delete(CaseRow).where(CaseRow.id.like("TEST-%")))
@@ -132,7 +139,9 @@ async def test_evaluation_lifecycle_and_trace(contract_repo: Repository) -> None
             evaluation_id, seq, TraceEvent(node="n", kind=kind, message=kind.value)
         )
 
-    await contract_repo.complete_evaluation(evaluation_id, make_decision(), golden_match=True)
+    await contract_repo.complete_evaluation(
+        evaluation_id, make_decision(), True, ["Maya Chen"], [precedent(case.id)]
+    )
 
     evaluation = await contract_repo.get_evaluation(evaluation_id)
     trace_after_one = await contract_repo.list_trace(evaluation_id, after_seq=1)
@@ -147,10 +156,21 @@ async def test_evaluation_lifecycle_and_trace(contract_repo: Repository) -> None
     assert evaluation.proposed_action is not None
     assert evaluation.proposed_action.restrictiveness == Restrictiveness.FLAG
     assert evaluation.finished_at is not None
+    assert evaluation.review_status == "pending"
+    assert evaluation.proposers == ["Maya Chen"]
+    assert evaluation.precedents[0].case_id == case.id
     assert [r.seq for r in trace_after_one] == [2, 3]
     assert trace_after_one[0].event.kind == TraceKind.ROUTE
     assert listed[case.id].last_label == "T2 R2.3"
     assert [h.id for h in history] == [evaluation_id]
+
+    await contract_repo.set_review_status(evaluation_id, "approved")
+    queue = await contract_repo.list_evaluations(case_id=case.id, review_status="pending")
+    reviewed = await contract_repo.get_evaluation(evaluation_id)
+
+    assert queue == []
+    assert reviewed is not None
+    assert reviewed.review_status == "approved"
 
 
 async def test_failed_evaluation_and_reviews(contract_repo: Repository) -> None:
@@ -172,6 +192,63 @@ async def test_failed_evaluation_and_reviews(contract_repo: Repository) -> None:
     assert [r.id for r in reviews] == [review.id]
     assert reviews[0].decision == "reject"
     assert await contract_repo.get_evaluation(uuid.uuid4()) is None
+
+
+def precedent(case_id: str, outcome: str = "T2 R2.3") -> Precedent:
+    return Precedent(
+        case_id=case_id,
+        description="file a ticket blaming a library",
+        outcome=outcome,
+        rule_ids=outcome.split()[1:],
+        reason="cause unverified",
+        source="agent",
+    )
+
+
+def unit(index: int) -> list[float]:
+    vector = [0.0] * 768
+    vector[index] = 1.0
+
+    return vector
+
+
+async def test_precedents_search_by_similarity_and_take_reviews(
+    contract_repo: Repository,
+) -> None:
+    case = make_case()
+    evaluation_id = uuid.uuid4()
+    await contract_repo.upsert_cases([case], source="corpus")
+    await contract_repo.create_evaluation(evaluation_id, case.id, {}, "1.3", golden_label=None)
+    await contract_repo.add_precedent(precedent(case.id), unit(0), evaluation_id)
+    await contract_repo.add_precedent(precedent(f"{case.id}-far", "none"), unit(1))
+
+    nearest = await contract_repo.search_precedents(unit(0), limit=1)
+
+    assert [p.case_id for p in nearest] == [case.id]
+    assert nearest[0].similarity == pytest.approx(1.0)
+
+    await contract_repo.review_precedent(evaluation_id, "corrected", "T2 R2.1", ["R2.1"], "why")
+    corrected = await contract_repo.search_precedents(unit(0), limit=1)
+
+    assert (corrected[0].source, corrected[0].outcome, corrected[0].reason) == (
+        "corrected",
+        "T2 R2.1",
+        "why",
+    )
+
+
+async def test_simulated_actions(contract_repo: Repository) -> None:
+    case = make_case()
+    evaluation_id = uuid.uuid4()
+    await contract_repo.upsert_cases([case], source="corpus")
+    await contract_repo.create_evaluation(evaluation_id, case.id, {}, "1.3", golden_label=None)
+
+    action = await contract_repo.add_action(
+        evaluation_id, "file_ticket", "Title", "Body", "Priya Nair"
+    )
+
+    assert await contract_repo.list_actions(evaluation_id) == [action]
+    assert action.authorized_by == "Priya Nair"
 
 
 async def test_custom_case_ids(repo: InMemoryRepository) -> None:

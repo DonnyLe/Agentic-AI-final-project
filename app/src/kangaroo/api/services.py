@@ -8,6 +8,7 @@ from fastapi import Depends, Request
 from kangaroo.ai.agents.runner import RunService
 from kangaroo.db.repository import Repository
 from kangaroo.policy import Policy
+from kangaroo.review import ReviewService
 
 
 @dataclass
@@ -15,6 +16,7 @@ class Services:
     repo: Repository
     runs: RunService
     policy: Policy
+    reviews: ReviewService
 
 
 def get_services(request: Request) -> Services:

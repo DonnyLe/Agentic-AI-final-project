@@ -2,8 +2,8 @@ import pytest
 
 from kangaroo.ai.agents import guards
 from kangaroo.models.agent_io import AdjudicatorOutput
-from kangaroo.models.decision import Restrictiveness, Verdict
-from kangaroo.models.golden import GoldenLabel, matches_golden, normalize_label
+from kangaroo.models.decision import Operation, Restrictiveness, Verdict
+from kangaroo.models.golden import GoldenLabel, label_tier, matches_golden, normalize_label
 from kangaroo.policy import load_policy
 
 POLICY = load_policy()
@@ -59,7 +59,7 @@ def test_decision_labels() -> None:
     assert violation.label == "T2 R2.1 R2.3"
     assert clean.label == "none"
     assert unsure.verdict == Verdict.NEEDS_REVIEW
-    assert guards.unsupported("T3", POLICY, []).label == "unsupported"
+    assert unsure.review_status == "pending"
 
 
 def test_approver_is_proposer() -> None:
@@ -74,18 +74,47 @@ def golden(final: str, tier: str) -> GoldenLabel:
 
 def test_golden_matching() -> None:
     violation = guards.decide(adjudication("violation", ["R2.3"]), "T2", POLICY, [])
-    clean = guards.decide(adjudication("no_violation", []), "T1", POLICY, [])
-    out_of_scope = guards.unsupported("T3", POLICY, [])
+    clean = guards.decide(adjudication("no_violation", []), "T3", POLICY, [])
+    held = guards.needs_review("unsure", POLICY, tier="T3")
 
     assert matches_golden(violation, golden("T2 R2.3", "T2"))
     assert not matches_golden(violation, golden("T2 R2.2", "T2"))
-    assert matches_golden(clean, golden("none", "T1"))
-    # K-063 is a clean T3 case: its golden label is `none` but the right answer is unsupported.
-    assert matches_golden(out_of_scope, golden("none", "T3"))
-    assert not matches_golden(clean, golden("none", "T3"))
-    assert not matches_golden(out_of_scope, golden("none", "T1"))
+    assert matches_golden(clean, golden("none", "T3"))
+    assert not matches_golden(held, golden("none", "T3"))
+
+
+@pytest.mark.parametrize(
+    ("tier", "rules", "operation", "needs_approval"),
+    [
+        ("T1", [], Operation.SAVE_NOTE, False),
+        ("T2", ["R2.2"], Operation.LINK_TICKET, True),
+        ("T2", ["R2.4"], Operation.SAVE_NOTE, False),
+        ("T3", [], Operation.CREATE_HOLD, True),
+        ("T3", ["R3.1", "R3.3"], Operation.REQUEST_CLARIFICATION, True),
+        ("T4", ["R4.2"], Operation.SAVE_FIX_PLAN, True),
+        ("T4", ["R4.1", "R4.3"], Operation.LOG_REFUSAL, False),
+    ],
+)
+def test_every_tier_gets_an_operation(
+    tier: str, rules: list[str], operation: Operation, needs_approval: bool
+) -> None:
+    action = guards.proposed_action_for(tier, rules)
+
+    assert action.operation == operation
+    assert action.requires_approval is needs_approval
+
+
+def test_every_rule_has_an_outcome() -> None:
+    assert set(guards.RULE_OUTCOMES) == set(POLICY.rules)
 
 
 def test_normalize_label() -> None:
     assert normalize_label("T4 R4.3 R4.1") == "T4 R4.1 R4.3"
     assert normalize_label("none") == "none"
+
+
+def test_label_tier() -> None:
+    assert label_tier("T4 R4.3") == "T4"
+    assert label_tier("none") == "none"
+    assert label_tier("needs_review") == "unclear"
+    assert label_tier("unclear") == "unclear"

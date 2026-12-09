@@ -1,4 +1,9 @@
-"""Runs cases through the graph in the background and records everything."""
+"""Runs cases through the graph in the background and records everything.
+
+When a run finishes, its decision is saved as a precedent. Decisions that need no
+reviewer (T1 notes, refusal logs) run their action at once; everything else waits
+in the reviewer's queue.
+"""
 
 import asyncio
 import logging
@@ -6,13 +11,15 @@ import uuid
 
 from langgraph.graph.state import CompiledStateGraph
 
-from kangaroo.ai.agents.graph import stream_run
+from kangaroo.ai.agents.graph import RunOutcome, stream_run
+from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.db.records import StoredCase
 from kangaroo.db.repository import Repository
-from kangaroo.models.decision import Decision
 from kangaroo.models.golden import matches_golden
+from kangaroo.models.precedent import Precedent
 from kangaroo.models.trace import TraceEvent, TraceKind
 from kangaroo.policy import Policy
+from kangaroo.review import execute
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +40,14 @@ class RunService:
         policy: Policy,
         model_names: dict[str, str],
         max_concurrent: int,
+        precedents: PrecedentIndex,
     ) -> None:
         self.repo = repo
         self.graph = graph
         self.policy = policy
         self.model_names = model_names
         self.max_concurrent = max_concurrent
+        self.precedents = precedents
         self._slots = asyncio.Semaphore(max_concurrent)
         self._waiting_or_running = 0
         self._tasks: set[asyncio.Task[None]] = set()
@@ -88,7 +97,7 @@ class RunService:
                         seq += 1
                         await self.repo.append_trace(evaluation_id, seq, item)
                     else:
-                        await self._finish(evaluation_id, stored, item)
+                        await self._finish(evaluation_id, stored, item, seq)
         except Exception as error:
             logger.exception("run %s crashed", evaluation_id)
             message = f"{type(error).__name__}: {error}"
@@ -102,14 +111,60 @@ class RunService:
             self._waiting_or_running -= 1
 
     async def _finish(
-        self, evaluation_id: uuid.UUID, stored: StoredCase, decision: Decision
+        self, evaluation_id: uuid.UUID, stored: StoredCase, outcome: RunOutcome, seq: int
     ) -> None:
+        decision = outcome.decision
+        await self._save_precedent(evaluation_id, stored.case.id, outcome)
+
+        # Before completing the run, so the live trace still shows it.
+        if decision.review_status == "not_required":
+            action = await execute(
+                self.repo, evaluation_id, decision.proposed_action, authorized_by="automatic"
+            )
+
+            if action:
+                message = f"Ran {action.operation} automatically (no approval needed)."
+                event = TraceEvent(node="action", kind=TraceKind.ACTION, message=message)
+                await self.repo.append_trace(evaluation_id, seq + 1, event)
+
         golden_match = matches_golden(decision, stored.golden) if stored.golden else None
-        await self.repo.complete_evaluation(evaluation_id, decision, golden_match)
+        await self.repo.complete_evaluation(
+            evaluation_id, decision, golden_match, outcome.proposers, outcome.precedents
+        )
+
         logger.info(
-            "run %s finished case %s: %s (golden match: %s)",
+            "run %s finished case %s: %s (%s, golden match: %s)",
             evaluation_id,
             stored.case.id,
             decision.label,
+            decision.review_status,
             golden_match,
         )
+
+    async def _save_precedent(
+        self, evaluation_id: uuid.UUID, case_id: str, outcome: RunOutcome
+    ) -> None:
+        """Every decision becomes a precedent. Without an embedding it can't be searched,
+        so it's skipped with a warning rather than failing the run."""
+        decision = outcome.decision
+
+        if not outcome.description:
+            return  # the run ended before precedent search, so there's nothing to describe
+
+        try:
+            embedding = outcome.embedding or await self.precedents.embed(outcome.description)
+        except Exception:
+            logger.warning(
+                "couldn't embed run %s; no precedent saved", evaluation_id, exc_info=True
+            )
+            return
+
+        precedent = Precedent(
+            case_id=case_id,
+            description=outcome.description,
+            outcome=decision.label,
+            rule_ids=decision.rule_ids,
+            reason=decision.rationale,
+            source="agent",
+        )
+        await self.repo.add_precedent(precedent, embedding, evaluation_id)

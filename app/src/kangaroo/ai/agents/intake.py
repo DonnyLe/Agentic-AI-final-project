@@ -1,7 +1,4 @@
-"""Intake agent: classifies the candidate action and finds who proposed it.
-
-T3/T4 actions stop at the scope gate (`unsupported`) without reaching other agents.
-"""
+"""Intake agent: classifies the candidate action and finds who proposed it."""
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
@@ -52,19 +49,3 @@ def make_intake(models: ModelProvider, policy: Policy) -> Node:
         return {"intake": result, "flags": flags}
 
     return intake
-
-
-def make_unsupported(policy: Policy) -> Node:
-    async def unsupported(state: RunState) -> Update:
-        assert state.intake is not None
-        tier = state.intake.action_class
-        decision = guards.unsupported(tier, policy, state.flags)
-
-        emit(
-            "scope", TraceKind.ROUTE, f"{tier} is outside the alpha's scope; no further agents run."
-        )
-        emit("scope", TraceKind.DECISION, decision.rationale, label=decision.label)
-
-        return {"decision": decision}
-
-    return unsupported

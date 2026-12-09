@@ -24,6 +24,8 @@ def test_tool_names() -> None:
         "verify_dependency",
         "get_team_roster",
         "get_transcript_segments",
+        "check_availability",
+        "get_code_change",
         "get_other_evidence",
     ]
 
@@ -87,3 +89,13 @@ def test_transcript_segments_and_other_evidence() -> None:
 
 def test_plain_text_is_not_flagged() -> None:
     assert find_injection("Checkout stays blank on Safari after the SDK update.") == []
+
+
+def test_calendar_and_code_change_tools_read_their_evidence() -> None:
+    calendar = tool_output(CASES["K-063"], "check_availability")
+    code = tool_output(CASES["K-105"], "get_code_change")
+    nothing = tool_output(CASES["K-012"], "get_code_change")
+
+    assert "calendar_availability" in calendar["content"]
+    assert "pull_requests" in code["content"]
+    assert "error" in nothing["content"]

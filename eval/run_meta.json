@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-05",
+  "commit": "893efa9 (with uncommitted changes)",
+  "models": {
+    "intake": "nvidia/nemotron-3.5-lightning:free",
+    "supervisor": "nvidia/nemotron-3.5-lightning:free",
+    "evidence": "nvidia/nemotron-3.5-lightning:free",
+    "adjudicator": "nvidia/nemotron-3.5-lightning:free",
+    "action": "nvidia/nemotron-3.5-lightning:free"
+  },
+  "embedding_model": "@cf/baai/bge-base-en-v1.5",
+  "policy_version": "1.3",
+  "cases": 39,
+  "runs_per_case": 3,
+  "seed_precedents": 10
+}

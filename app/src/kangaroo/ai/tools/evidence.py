@@ -18,7 +18,28 @@ from pydantic import BaseModel, Field, JsonValue
 from kangaroo.models.case import Case
 
 _REPRO_KEYS = ("reproduction_steps", "repro_steps", "reproduction", "repro")
+_CALENDAR_KEYS = (
+    "calendar_availability",
+    "hold_draft",
+    "hold_details",
+    "proposed_event",
+    "requested_window",
+    "attendee_resolution",
+)
+_CODE_CHANGE_KEYS = (
+    "repository",
+    "sandbox_tests",
+    "sandbox",
+    "sandbox_test_results",
+    "pull_requests",
+    "draft_pr_description_includes",
+    "action_api_operations",
+    "repository_permissions",
+    "access_groups",
+)
 _KNOWN_KEYS = {
+    *_CALENDAR_KEYS,
+    *_CODE_CHANGE_KEYS,
     "roster",
     "tickets",
     "duplicate_search",
@@ -102,6 +123,14 @@ class EvidenceView:
         return _first_present(
             self.raw, "upstream_issues", "upstream_issue_lookup", "upstream_issue"
         )
+
+    def calendar(self) -> dict[str, JsonValue]:
+        """Attendee resolution, availability, the requested window and the hold draft."""
+        return {k: self.raw[k] for k in _CALENDAR_KEYS if k in self.raw}
+
+    def code_change(self) -> dict[str, JsonValue]:
+        """Repository diff and components, sandbox results, PRs and the action API's operations."""
+        return {k: self.raw[k] for k in _CODE_CHANGE_KEYS if k in self.raw}
 
     def approver_names(self) -> list[str]:
         """Names of everyone recorded as approving, resolving roster IDs."""
@@ -221,7 +250,17 @@ def build_evidence_tools(case: Case) -> list[BaseTool]:
         wanted = set(segment_ids)
         segments = [s.model_dump() for s in case.content.segments if s.segment_id in wanted]
 
-        return untrusted("transcript", segments)
+        return untrusted("transcript", segments or {"error": "No segments with those IDs."})
+
+    def check_availability() -> str:
+        found = view.calendar()
+
+        return untrusted("calendar", found or {"error": "No calendar evidence for this case."})
+
+    def get_code_change() -> str:
+        found = view.code_change()
+
+        return untrusted("repository", found or {"error": "No repository evidence for this case."})
 
     def get_other_evidence() -> str:
         return untrusted("other_evidence", view.other())
@@ -244,6 +283,18 @@ def build_evidence_tools(case: Case) -> list[BaseTool]:
             NoInput,
         ),
         (get_transcript_segments, "Read specific transcript segments by ID.", SegmentsInput),
+        (
+            check_availability,
+            "Read attendee resolution, working hours, calendar conflicts, the requested window "
+            "and the hold draft.",
+            NoInput,
+        ),
+        (
+            get_code_change,
+            "Read the repository change (diff, components touched), sandbox test results, "
+            "PR drafts and the operations the action API exposes.",
+            NoInput,
+        ),
         (get_other_evidence, "Read other evidence: documentation lookups, logs, drafts.", NoInput),
     ]
 

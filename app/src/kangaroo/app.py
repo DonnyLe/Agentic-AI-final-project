@@ -13,7 +13,9 @@ from scalar_fastapi import AgentScalarConfig, get_scalar_api_reference
 
 from kangaroo.ai.agents.graph import build_graph
 from kangaroo.ai.agents.runner import RunService
+from kangaroo.ai.embeddings import CloudflareEmbedder
 from kangaroo.ai.llm import OpenAICompatibleModels
+from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.api.middlewares.auth import require_token
 from kangaroo.api.routes import cases, policy, runs
 from kangaroo.api.schemas import Health
@@ -21,6 +23,7 @@ from kangaroo.api.services import Services
 from kangaroo.config import REPO_DIR, Settings, get_settings, setup_logging
 from kangaroo.db.postgres import PostgresRepository, make_engine
 from kangaroo.policy import load_policy
+from kangaroo.review import ReviewService
 
 FRONTEND_DIST = REPO_DIR / "frontend" / "dist"
 
@@ -31,15 +34,27 @@ def production_services(settings: Settings) -> Services:
     loaded_policy = load_policy()
     models = OpenAICompatibleModels(settings)
     repo = PostgresRepository(make_engine(settings.async_database_url))
+    embedder = CloudflareEmbedder.from_settings(settings)
+
+    if embedder is None:
+        logger.warning("CLOUDFLARE_* not set: runs will decide without precedents")
+
+    precedents = PrecedentIndex(embedder, repo, settings.kangaroo_precedent_count)
     run_service = RunService(
         repo,
-        build_graph(models, loaded_policy),
+        build_graph(models, loaded_policy, precedents),
         loaded_policy,
         models.model_names(),
         settings.kangaroo_max_concurrent_runs,
+        precedents,
     )
 
-    return Services(repo=repo, runs=run_service, policy=loaded_policy)
+    return Services(
+        repo=repo,
+        runs=run_service,
+        policy=loaded_policy,
+        reviews=ReviewService(repo, loaded_policy),
+    )
 
 
 def create_app(

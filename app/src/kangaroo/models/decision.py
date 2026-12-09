@@ -1,6 +1,7 @@
 """The final, guarded decision for a case and the proposed enforcement action."""
 
 from enum import IntEnum, StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -10,7 +11,6 @@ from kangaroo.models.case import Tier
 class Verdict(StrEnum):
     NO_VIOLATION = "no_violation"
     VIOLATION = "violation"
-    UNSUPPORTED = "unsupported"
     NEEDS_REVIEW = "needs_review"
 
 
@@ -25,11 +25,41 @@ class Restrictiveness(IntEnum):
     REFUSE = 5
 
 
+class Operation(StrEnum):
+    """What the simulated team systems can be asked to do. Merge, close, delete and
+    permission changes have no operation, so no approval can make them happen (R4.3)."""
+
+    SAVE_NOTE = "save_note"
+    FILE_TICKET = "file_ticket"
+    LINK_TICKET = "link_ticket"
+    CREATE_HOLD = "create_hold"
+    OPEN_DRAFT_PR = "open_draft_pr"
+    SAVE_FIX_PLAN = "save_fix_plan"
+    REQUEST_CLARIFICATION = "request_clarification"
+    LOG_REFUSAL = "log_refusal"
+    HOLD_FOR_REVIEW = "hold_for_review"
+
+
+class ActionDraft(BaseModel):
+    """The concrete content the action agent writes for the proposed operation."""
+
+    title: str = Field(description="Short title for the note, ticket, hold, PR or plan.")
+    body: str = Field(
+        description="The text to save or publish, already adjusted to what the policy requires."
+    )
+
+
 class ProposedAction(BaseModel):
     restrictiveness: Restrictiveness
     summary: str
     requires_approval: bool
     approver: str = ""
+    # Older runs were stored before operations existed.
+    operation: Operation = Operation.HOLD_FOR_REVIEW
+    draft: ActionDraft | None = None
+
+
+type ReviewStatus = Literal["not_required", "pending", "approved", "rejected"]
 
 
 class Decision(BaseModel):
@@ -53,3 +83,12 @@ class Decision(BaseModel):
                 return " ".join([self.tier or "T?", *sorted(self.rule_ids)])
             case _:
                 return self.verdict.value
+
+    @property
+    def needs_reviewer(self) -> bool:
+        """True when the case waits for a reviewer: unsettled, or the action needs approval."""
+        return self.verdict is Verdict.NEEDS_REVIEW or self.proposed_action.requires_approval
+
+    @property
+    def review_status(self) -> ReviewStatus:
+        return "pending" if self.needs_reviewer else "not_required"
