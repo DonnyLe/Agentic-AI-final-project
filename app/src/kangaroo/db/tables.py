@@ -4,9 +4,12 @@ import uuid
 from datetime import datetime
 from typing import Any, ClassVar
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from kangaroo.ai.embeddings import EMBEDDING_DIM
 
 
 class Base(DeclarativeBase):
@@ -58,6 +61,13 @@ class EvaluationRow(Base):
     golden_label: Mapped[str | None] = mapped_column(String(64))
     golden_match: Mapped[bool | None]
     error: Mapped[str | None] = mapped_column(Text)
+    # not_required, pending, approved or rejected. Pending runs are the reviewer's queue.
+    review_status: Mapped[str] = mapped_column(
+        String(16), server_default="not_required", index=True
+    )
+    proposers: Mapped[list[str]] = mapped_column(server_default="{}")
+    # The past decisions the adjudicator saw, as Precedent dicts.
+    precedents: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
     finished_at: Mapped[datetime | None]
 
@@ -84,4 +94,42 @@ class ReviewerDecisionRow(Base):
     decision: Mapped[str] = mapped_column(String(16))
     reviewer: Mapped[str] = mapped_column(String(128))
     note: Mapped[str] = mapped_column(Text, server_default="")
+    # On a rejection, the outcome the reviewer chose instead (golden-label format).
+    outcome: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class PrecedentRow(Base):
+    """A past decision with an embedding of its case description, for similarity search."""
+
+    __tablename__ = "precedents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Null for seed precedents; one precedent per run otherwise.
+    evaluation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("evaluations.id"), unique=True
+    )
+    case_id: Mapped[str] = mapped_column(String(32), index=True)
+    description: Mapped[str] = mapped_column(Text)
+    outcome: Mapped[str] = mapped_column(String(64))
+    rule_ids: Mapped[list[str]] = mapped_column(server_default="{}")
+    reason: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(16))
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class SimulatedActionRow(Base):
+    """Writes to Kangaroo's simulated team systems (notes, tickets, holds, PRs)."""
+
+    __tablename__ = "simulated_actions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    evaluation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("evaluations.id"), index=True)
+    operation: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    # The approving reviewer, or "automatic" for T1 notes and refusal logs.
+    authorized_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

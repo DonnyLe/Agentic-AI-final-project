@@ -94,7 +94,7 @@ export function App() {
       <Sidebar
         route={route}
         caseCount={cases.data?.length}
-        runCount={runs.data?.length}
+        pendingCount={runs.data?.filter((run) => run.review_status === "pending").length}
         activity={activity}
         model={modelLabel(runs.data?.[0]?.models)}
         policyVersion={policy.data ? `v${policy.data.version}` : "—"}

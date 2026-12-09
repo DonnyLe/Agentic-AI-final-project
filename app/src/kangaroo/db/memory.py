@@ -1,9 +1,14 @@
-"""In-memory fake of the repository, for tests. Same interface as PostgresRepository."""
+"""In-memory repository: a fake for tests, and the eval's isolated precedent store.
 
+Same interface as PostgresRepository.
+"""
+
+import math
 import uuid
 from datetime import UTC, datetime
 
 from kangaroo.db.records import (
+    ActionRecord,
     CaseSource,
     CaseSummary,
     EvaluationRecord,
@@ -13,8 +18,9 @@ from kangaroo.db.records import (
     TraceRecord,
 )
 from kangaroo.models.case import Case
-from kangaroo.models.decision import Decision
+from kangaroo.models.decision import Decision, ReviewStatus
 from kangaroo.models.golden import GoldenLabel
+from kangaroo.models.precedent import Precedent, PrecedentSource
 from kangaroo.models.trace import TraceEvent
 
 
@@ -25,6 +31,9 @@ class InMemoryRepository:
         self.evaluations: dict[uuid.UUID, EvaluationRecord] = {}
         self.trace: dict[uuid.UUID, list[TraceRecord]] = {}
         self.reviews: list[ReviewRecord] = []
+        # (precedent, embedding, evaluation_id)
+        self.precedents: list[tuple[Precedent, list[float], uuid.UUID | None]] = []
+        self.actions: list[ActionRecord] = []
 
     async def upsert_cases(self, cases: list[Case], source: CaseSource) -> None:
         for case in cases:
@@ -88,12 +97,20 @@ class InMemoryRepository:
             golden_label=golden_label,
             golden_match=None,
             error=None,
+            review_status="not_required",
+            proposers=[],
+            precedents=[],
             created_at=datetime.now(UTC),
             finished_at=None,
         )
 
     async def complete_evaluation(
-        self, evaluation_id: uuid.UUID, decision: Decision, golden_match: bool | None
+        self,
+        evaluation_id: uuid.UUID,
+        decision: Decision,
+        golden_match: bool | None,
+        proposers: list[str],
+        precedents: list[Precedent],
     ) -> None:
         self.evaluations[evaluation_id] = self.evaluations[evaluation_id].model_copy(
             update={
@@ -108,8 +125,24 @@ class InMemoryRepository:
                 "evidence_refs": decision.evidence_refs,
                 "flags": decision.flags,
                 "golden_match": golden_match,
+                "review_status": decision.review_status,
+                "proposers": proposers,
+                "precedents": precedents,
                 "finished_at": datetime.now(UTC),
             }
+        )
+
+    async def claim_review(self, evaluation_id: uuid.UUID, status: ReviewStatus) -> bool:
+        if self.evaluations[evaluation_id].review_status != "pending":
+            return False
+
+        await self.set_review_status(evaluation_id, status)
+
+        return True
+
+    async def set_review_status(self, evaluation_id: uuid.UUID, status: ReviewStatus) -> None:
+        self.evaluations[evaluation_id] = self.evaluations[evaluation_id].model_copy(
+            update={"review_status": status}
         )
 
     async def fail_evaluation(self, evaluation_id: uuid.UUID, error: str) -> None:
@@ -121,11 +154,15 @@ class InMemoryRepository:
         return self.evaluations.get(evaluation_id)
 
     async def list_evaluations(
-        self, case_id: str | None = None, limit: int = 100
+        self,
+        case_id: str | None = None,
+        limit: int = 100,
+        review_status: ReviewStatus | None = None,
     ) -> list[EvaluationRecord]:
         records = sorted(self.evaluations.values(), key=lambda r: r.created_at, reverse=True)
+        records = [r for r in records if case_id is None or r.case_id == case_id]
 
-        return [r for r in records if case_id is None or r.case_id == case_id][:limit]
+        return [r for r in records if review_status in (None, r.review_status)][:limit]
 
     async def append_trace(self, evaluation_id: uuid.UUID, seq: int, event: TraceEvent) -> None:
         self.trace.setdefault(evaluation_id, []).append(TraceRecord(seq=seq, event=event))
@@ -134,7 +171,12 @@ class InMemoryRepository:
         return [r for r in self.trace.get(evaluation_id, []) if r.seq > after_seq]
 
     async def add_review(
-        self, evaluation_id: uuid.UUID, decision: ReviewChoice, reviewer: str, note: str
+        self,
+        evaluation_id: uuid.UUID,
+        decision: ReviewChoice,
+        reviewer: str,
+        note: str,
+        outcome: str | None = None,
     ) -> ReviewRecord:
         record = ReviewRecord(
             id=len(self.reviews) + 1,
@@ -142,6 +184,7 @@ class InMemoryRepository:
             decision=decision,
             reviewer=reviewer,
             note=note,
+            outcome=outcome,
             created_at=datetime.now(UTC),
         )
         self.reviews.append(record)
@@ -150,6 +193,66 @@ class InMemoryRepository:
 
     async def list_reviews(self, evaluation_id: uuid.UUID) -> list[ReviewRecord]:
         return [r for r in self.reviews if r.evaluation_id == evaluation_id]
+
+    async def add_precedent(
+        self,
+        precedent: Precedent,
+        embedding: list[float],
+        evaluation_id: uuid.UUID | None = None,
+    ) -> None:
+        self.precedents.append((precedent, embedding, evaluation_id))
+
+    async def search_precedents(self, embedding: list[float], limit: int) -> list[Precedent]:
+        scored = [
+            p.model_copy(update={"similarity": _cosine(embedding, vector)})
+            for p, vector, _ in self.precedents
+        ]
+
+        return sorted(scored, key=lambda p: p.similarity or 0.0, reverse=True)[:limit]
+
+    async def review_precedent(
+        self,
+        evaluation_id: uuid.UUID,
+        source: PrecedentSource,
+        outcome: str,
+        rule_ids: list[str],
+        reason: str,
+    ) -> None:
+        update = {"source": source, "outcome": outcome, "rule_ids": rule_ids, "reason": reason}
+        self.precedents = [
+            (p.model_copy(update=update) if eid == evaluation_id else p, vector, eid)
+            for p, vector, eid in self.precedents
+        ]
+
+    async def delete_seed_precedents(self) -> None:
+        self.precedents = [entry for entry in self.precedents if entry[0].source != "seed"]
+
+    async def list_precedents(self, limit: int = 200) -> list[Precedent]:
+        return [p for p, _, _ in reversed(self.precedents)][:limit]
+
+    async def add_action(
+        self,
+        evaluation_id: uuid.UUID,
+        operation: str,
+        title: str,
+        body: str,
+        authorized_by: str,
+    ) -> ActionRecord:
+        record = ActionRecord(
+            id=len(self.actions) + 1,
+            evaluation_id=evaluation_id,
+            operation=operation,
+            title=title,
+            body=body,
+            authorized_by=authorized_by,
+            created_at=datetime.now(UTC),
+        )
+        self.actions.append(record)
+
+        return record
+
+    async def list_actions(self, evaluation_id: uuid.UUID) -> list[ActionRecord]:
+        return [a for a in self.actions if a.evaluation_id == evaluation_id]
 
     async def close(self) -> None:
         return None
@@ -160,3 +263,9 @@ class InMemoryRepository:
         ]
 
         return max(completed, key=lambda r: r.created_at).label if completed else None
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+
+    return sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0.0

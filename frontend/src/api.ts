@@ -5,6 +5,9 @@ export type Json = string | number | boolean | null | Json[] | { [key: string]: 
 
 export type EvaluationStatus = "running" | "completed" | "failed";
 
+/** pending runs are the reviewer's queue; not_required runs closed on their own. */
+export type ReviewStatus = "not_required" | "pending" | "approved" | "rejected";
+
 export interface CaseSummary {
   id: string;
   source: "corpus" | "custom";
@@ -40,11 +43,28 @@ export interface StoredCase {
   golden: { case_id: string; final: string; notes: string; action_tier: string } | null;
 }
 
+export interface ActionDraft {
+  title: string;
+  body: string;
+}
+
 export interface ProposedAction {
   restrictiveness: number;
   summary: string;
   requires_approval: boolean;
   approver: string;
+  operation: string;
+  draft: ActionDraft | null;
+}
+
+export interface Precedent {
+  case_id: string;
+  description: string;
+  outcome: string;
+  rule_ids: string[];
+  reason: string;
+  source: "seed" | "agent" | "approved" | "corrected";
+  similarity: number | null;
 }
 
 export interface Evaluation {
@@ -65,12 +85,16 @@ export interface Evaluation {
   golden_label: string | null;
   golden_match: boolean | null;
   error: string | null;
+  review_status: ReviewStatus;
+  proposers: string[];
+  precedents: Precedent[];
   created_at: string;
   finished_at: string | null;
 }
 
 export type TraceKind =
   | "intake"
+  | "precedents"
   | "route"
   | "tool_call"
   | "tool_result"
@@ -78,6 +102,7 @@ export type TraceKind =
   | "adjudication"
   | "guard"
   | "decision"
+  | "action"
   | "error";
 
 export interface TraceRecord {
@@ -97,6 +122,19 @@ export interface Review {
   decision: "approve" | "reject";
   reviewer: string;
   note: string;
+  /** On a rejection, the outcome the reviewer chose instead. */
+  outcome: string | null;
+  created_at: string;
+}
+
+/** A write to Kangaroo's simulated team systems. */
+export interface SimulatedAction {
+  id: number;
+  evaluation_id: string;
+  operation: string;
+  title: string;
+  body: string;
+  authorized_by: string;
   created_at: string;
 }
 
@@ -104,6 +142,14 @@ export interface RunDetail {
   evaluation: Evaluation;
   trace: TraceRecord[];
   reviews: Review[];
+  actions: SimulatedAction[];
+}
+
+export interface NewReview {
+  decision: Review["decision"];
+  reviewer: string;
+  note: string;
+  outcome?: string;
 }
 
 export interface Rule {
@@ -191,10 +237,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ case_id: caseId }),
     }),
-  review: (evaluationId: string, decision: Review["decision"], reviewer: string, note: string) =>
+  review: (evaluationId: string, review: NewReview) =>
     request<Review>(`/api/evaluations/${evaluationId}/reviewer-decision`, {
       method: "POST",
-      body: JSON.stringify({ decision, reviewer, note }),
+      body: JSON.stringify(review),
     }),
   policy: () => request<PolicyView>("/api/policy"),
 };

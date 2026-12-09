@@ -48,10 +48,19 @@ depends = ["dev:api", "dev:web"]
 
 # --- Eval -------------------------------------------------------------------
 
-[tasks.eval]
-description = "Run golden cases through the API and write docs/alpha_eval.md (args: --base-url, --token, --cases, --fresh)"
+[tasks."eval:run"]
+description = "Run Kangaroo and the baseline 3x on every golden case into eval/results.csv (args: --systems, --cases, --runs, --concurrency, --rerun-outages)"
 dir = "app"
-run = "uv run python -m kangaroo.eval"
+run = "uv run python -m kangaroo.evaluation.run"
+
+[tasks."eval:score"]
+description = "Score eval/results.csv against golden.csv and write eval/report.md (no model calls)"
+dir = "app"
+run = "uv run python -m kangaroo.evaluation.score"
+
+[tasks.eval]
+description = "Run the evaluation, then score it"
+run = [{ task = "eval:run" }, { task = "eval:score" }]
 
 # --- Database: dev (local Postgres) -----------------------------------------
 
@@ -59,6 +68,11 @@ run = "uv run python -m kangaroo.eval"
 description = "Apply pending migrations to the local database"
 dir = "app"
 run = "uv run alembic upgrade head"
+
+[tasks."db:dev:seed"]
+description = "Load the corpus, golden labels and seed precedents into the local database"
+dir = "app"
+run = "uv run python -m kangaroo.seed"
 
 [tasks."db:dev:migrate:status"]
 description = "Show the local database's revision and check it matches the models"
@@ -72,6 +86,12 @@ description = "Apply pending migrations to Neon"
 dir = "app"
 env = { KANGAROO_ENV = "prod" }
 run = "uv run alembic upgrade head"
+
+[tasks."db:prod:seed"]
+description = "Load the corpus, golden labels and seed precedents into Neon"
+dir = "app"
+env = { KANGAROO_ENV = "prod" }
+run = "uv run python -m kangaroo.seed"
 
 [tasks."db:prod:migrate:status"]
 description = "Show Neon's revision and check it matches the models"

@@ -8,6 +8,7 @@ import uuid
 from typing import Protocol
 
 from kangaroo.db.records import (
+    ActionRecord,
     CaseSource,
     CaseSummary,
     EvaluationRecord,
@@ -17,8 +18,9 @@ from kangaroo.db.records import (
     TraceRecord,
 )
 from kangaroo.models.case import Case
-from kangaroo.models.decision import Decision
+from kangaroo.models.decision import Decision, ReviewStatus
 from kangaroo.models.golden import GoldenLabel
+from kangaroo.models.precedent import Precedent, PrecedentSource
 from kangaroo.models.trace import TraceEvent
 
 
@@ -43,15 +45,32 @@ class Repository(Protocol):
     ) -> None: ...
 
     async def complete_evaluation(
-        self, evaluation_id: uuid.UUID, decision: Decision, golden_match: bool | None
-    ) -> None: ...
+        self,
+        evaluation_id: uuid.UUID,
+        decision: Decision,
+        golden_match: bool | None,
+        proposers: list[str],
+        precedents: list[Precedent],
+    ) -> None:
+        """Store the decision; its review_status puts the run in the queue or closes it."""
+        ...
+
+    async def set_review_status(self, evaluation_id: uuid.UUID, status: ReviewStatus) -> None: ...
+
+    async def claim_review(self, evaluation_id: uuid.UUID, status: ReviewStatus) -> bool:
+        """Move a pending run to `status` in one step. False if it was no longer pending,
+        so two reviews sent at once can't both run the action."""
+        ...
 
     async def fail_evaluation(self, evaluation_id: uuid.UUID, error: str) -> None: ...
 
     async def get_evaluation(self, evaluation_id: uuid.UUID) -> EvaluationRecord | None: ...
 
     async def list_evaluations(
-        self, case_id: str | None = None, limit: int = 100
+        self,
+        case_id: str | None = None,
+        limit: int = 100,
+        review_status: ReviewStatus | None = None,
     ) -> list[EvaluationRecord]: ...
 
     async def append_trace(self, evaluation_id: uuid.UUID, seq: int, event: TraceEvent) -> None: ...
@@ -61,9 +80,49 @@ class Repository(Protocol):
     ) -> list[TraceRecord]: ...
 
     async def add_review(
-        self, evaluation_id: uuid.UUID, decision: ReviewChoice, reviewer: str, note: str
+        self,
+        evaluation_id: uuid.UUID,
+        decision: ReviewChoice,
+        reviewer: str,
+        note: str,
+        outcome: str | None = None,
     ) -> ReviewRecord: ...
 
     async def list_reviews(self, evaluation_id: uuid.UUID) -> list[ReviewRecord]: ...
+
+    async def add_precedent(
+        self,
+        precedent: Precedent,
+        embedding: list[float],
+        evaluation_id: uuid.UUID | None = None,
+    ) -> None: ...
+
+    async def search_precedents(self, embedding: list[float], limit: int) -> list[Precedent]: ...
+
+    async def review_precedent(
+        self,
+        evaluation_id: uuid.UUID,
+        source: PrecedentSource,
+        outcome: str,
+        rule_ids: list[str],
+        reason: str,
+    ) -> None:
+        """Record a reviewer's verdict on the precedent saved for a run (if one was saved)."""
+        ...
+
+    async def delete_seed_precedents(self) -> None: ...
+
+    async def list_precedents(self, limit: int = 200) -> list[Precedent]: ...
+
+    async def add_action(
+        self,
+        evaluation_id: uuid.UUID,
+        operation: str,
+        title: str,
+        body: str,
+        authorized_by: str,
+    ) -> ActionRecord: ...
+
+    async def list_actions(self, evaluation_id: uuid.UUID) -> list[ActionRecord]: ...
 
     async def close(self) -> None: ...

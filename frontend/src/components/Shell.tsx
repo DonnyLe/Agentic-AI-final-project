@@ -7,10 +7,12 @@ import { href, type Route } from "@/route.ts";
 
 export const AGENT_STEPS: GraphNode[] = [
   "intake",
+  "precedents",
   "supervisor",
   "evidence",
   "adjudicator",
   "guards",
+  "action",
 ];
 
 /** What the open run is doing, shown in the sidebar's agent panel. */
@@ -43,7 +45,8 @@ interface NavItem {
 interface SidebarProps {
   route: Route;
   caseCount: number | undefined;
-  runCount: number | undefined;
+  /** Runs waiting for a reviewer. */
+  pendingCount: number | undefined;
   activity: AgentActivity;
   model: string;
   policyVersion: string;
@@ -59,7 +62,12 @@ export function Sidebar(props: SidebarProps) {
       matches: ["cases", "case"],
       count: props.caseCount,
     },
-    { label: "Runs", target: { screen: "runs" }, matches: ["runs", "run"], count: props.runCount },
+    {
+      label: "Review queue",
+      target: { screen: "runs" },
+      matches: ["runs", "run"],
+      count: props.pendingCount,
+    },
     { label: "Policy", target: { screen: "policy" }, matches: ["policy"] },
   ];
 

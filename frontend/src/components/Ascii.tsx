@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 
 export type GraphNode =
   | "intake"
+  | "precedents"
   | "supervisor"
   | "evidence"
   | "adjudicator"
   | "guards"
+  | "action"
   | "decision";
 
 interface AsciiGraphProps {
