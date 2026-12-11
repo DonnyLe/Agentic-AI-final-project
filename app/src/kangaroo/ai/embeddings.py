@@ -1,8 +1,8 @@
 """Text embeddings for precedent search (Cloudflare Workers AI)."""
 
-from typing import Any, Protocol
+from typing import Protocol
 
-from cloudflare import AsyncCloudflare
+import httpx
 
 from kangaroo.config import Settings
 
@@ -19,10 +19,17 @@ class EmbeddingError(RuntimeError):
 
 
 class CloudflareEmbedder:
+    """Calls the Workers AI REST endpoint directly: the cloudflare SDK (5.10) encodes the
+    slashes in `@cf/baai/...` as %2F, and the API then answers "No route for that URI"."""
+
     def __init__(self, account_id: str, api_token: str, model: str) -> None:
         self.account_id = account_id
         self.model = model
-        self._client = AsyncCloudflare(api_token=api_token)
+        self._client = httpx.AsyncClient(
+            base_url="https://api.cloudflare.com/client/v4",
+            headers={"Authorization": f"Bearer {api_token}"},
+            timeout=60,
+        )
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "CloudflareEmbedder | None":
@@ -35,8 +42,12 @@ class CloudflareEmbedder:
         return cls(settings.cloudflare_account_id, token, settings.kangaroo_embedding_model)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        result: Any = await self._client.ai.run(self.model, account_id=self.account_id, text=texts)
-        data = result.get("data") if isinstance(result, dict) else getattr(result, "data", None)
+        response = await self._client.post(
+            f"/accounts/{self.account_id}/ai/run/{self.model}", json={"text": texts}
+        )
+        response.raise_for_status()
+        result = response.json().get("result")
+        data = result.get("data") if isinstance(result, dict) else None
 
         if not isinstance(data, list) or len(data) != len(texts):
             raise EmbeddingError(f"{self.model} returned no embeddings for {len(texts)} text(s).")
