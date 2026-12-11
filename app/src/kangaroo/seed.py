@@ -11,7 +11,7 @@ precedents saved by runs and reviewers are kept.
 import asyncio
 import logging
 
-from kangaroo.ai.embeddings import CloudflareEmbedder
+from kangaroo.ai.embeddings import build_embedder
 from kangaroo.config import get_settings, setup_logging
 from kangaroo.data import load_cases, load_golden_labels, load_seed_precedents
 from kangaroo.db.postgres import PostgresRepository, make_engine
@@ -29,10 +29,10 @@ async def seed() -> None:
         await repo.upsert_golden_labels(load_golden_labels())
         logger.info("upserted %d cases and their golden labels", len(cases))
 
-        embedder = CloudflareEmbedder.from_settings(settings)
+        embedder = build_embedder(settings)
 
         if embedder is None:
-            logger.warning("CLOUDFLARE_* not set: skipped seed precedents")
+            logger.warning("No embedder configured: skipped seed precedents")
             return
 
         precedents = load_seed_precedents()

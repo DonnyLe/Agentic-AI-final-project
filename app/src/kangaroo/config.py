@@ -10,6 +10,7 @@ import os
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -53,6 +54,9 @@ class Settings(BaseSettings):
     cloudflare_account_id: str = ""
     cloudflare_api_token: SecretStr = SecretStr("")
     kangaroo_embedding_model: str = "@cf/baai/bge-base-en-v1.5"
+    # "ollama" embeds through LLM_BASE_URL/embeddings instead (768 dimensions required).
+    kangaroo_embedder: Literal["cloudflare", "ollama"] = "cloudflare"
+    kangaroo_ollama_embedding_model: str = "nomic-embed-text"
     # Past decisions given to the adjudicator for each case.
     kangaroo_precedent_count: int = 3
 
