@@ -2,11 +2,12 @@
 
 import uuid
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from kangaroo.db.records import (
+    ActionRecord,
     CaseSource,
     CaseSummary,
     EvaluationRecord,
@@ -19,12 +20,15 @@ from kangaroo.db.tables import (
     CaseRow,
     EvaluationRow,
     GoldenLabelRow,
+    PrecedentRow,
     ReviewerDecisionRow,
+    SimulatedActionRow,
     TraceEventRow,
 )
 from kangaroo.models.case import Case
-from kangaroo.models.decision import Decision
+from kangaroo.models.decision import Decision, ReviewStatus
 from kangaroo.models.golden import GoldenLabel
+from kangaroo.models.precedent import Precedent, PrecedentSource
 from kangaroo.models.trace import TraceEvent
 
 
@@ -157,7 +161,12 @@ class PostgresRepository:
             )
 
     async def complete_evaluation(
-        self, evaluation_id: uuid.UUID, decision: Decision, golden_match: bool | None
+        self,
+        evaluation_id: uuid.UUID,
+        decision: Decision,
+        golden_match: bool | None,
+        proposers: list[str],
+        precedents: list[Precedent],
     ) -> None:
         statement = (
             update(EvaluationRow)
@@ -174,8 +183,34 @@ class PostgresRepository:
                 evidence_refs=decision.evidence_refs,
                 flags=decision.flags,
                 golden_match=golden_match,
+                review_status=decision.review_status,
+                proposers=proposers,
+                precedents=[p.model_dump(mode="json") for p in precedents],
                 finished_at=func.now(),
             )
+        )
+
+        async with self._session.begin() as session:
+            await session.execute(statement)
+
+    async def claim_review(self, evaluation_id: uuid.UUID, status: ReviewStatus) -> bool:
+        statement = (
+            update(EvaluationRow)
+            .where(EvaluationRow.id == evaluation_id, EvaluationRow.review_status == "pending")
+            .values(review_status=status)
+            .returning(EvaluationRow.id)
+        )
+
+        async with self._session.begin() as session:
+            claimed = (await session.execute(statement)).first()
+
+        return claimed is not None
+
+    async def set_review_status(self, evaluation_id: uuid.UUID, status: ReviewStatus) -> None:
+        statement = (
+            update(EvaluationRow)
+            .where(EvaluationRow.id == evaluation_id)
+            .values(review_status=status)
         )
 
         async with self._session.begin() as session:
@@ -198,12 +233,18 @@ class PostgresRepository:
         return EvaluationRecord.model_validate(row, from_attributes=True) if row else None
 
     async def list_evaluations(
-        self, case_id: str | None = None, limit: int = 100
+        self,
+        case_id: str | None = None,
+        limit: int = 100,
+        review_status: ReviewStatus | None = None,
     ) -> list[EvaluationRecord]:
         query = select(EvaluationRow).order_by(EvaluationRow.created_at.desc()).limit(limit)
 
         if case_id is not None:
             query = query.where(EvaluationRow.case_id == case_id)
+
+        if review_status is not None:
+            query = query.where(EvaluationRow.review_status == review_status)
 
         async with self._session() as session:
             rows = (await session.scalars(query)).all()
@@ -253,11 +294,22 @@ class PostgresRepository:
     # --- reviewer decisions ------------------------------------------------
 
     async def add_review(
-        self, evaluation_id: uuid.UUID, decision: ReviewChoice, reviewer: str, note: str
+        self,
+        evaluation_id: uuid.UUID,
+        decision: ReviewChoice,
+        reviewer: str,
+        note: str,
+        outcome: str | None = None,
     ) -> ReviewRecord:
         statement = (
             insert(ReviewerDecisionRow)
-            .values(evaluation_id=evaluation_id, decision=decision, reviewer=reviewer, note=note)
+            .values(
+                evaluation_id=evaluation_id,
+                decision=decision,
+                reviewer=reviewer,
+                note=note,
+                outcome=outcome,
+            )
             .returning(ReviewerDecisionRow)
         )
 
@@ -278,5 +330,113 @@ class PostgresRepository:
 
         return [ReviewRecord.model_validate(row, from_attributes=True) for row in rows]
 
+    # --- precedents ---------------------------------------------------------
+
+    async def add_precedent(
+        self,
+        precedent: Precedent,
+        embedding: list[float],
+        evaluation_id: uuid.UUID | None = None,
+    ) -> None:
+        values = precedent.model_dump(exclude={"similarity"})
+
+        async with self._session.begin() as session:
+            session.add(PrecedentRow(**values, embedding=embedding, evaluation_id=evaluation_id))
+
+    async def search_precedents(self, embedding: list[float], limit: int) -> list[Precedent]:
+        distance = PrecedentRow.embedding.cosine_distance(embedding)
+        query = select(PrecedentRow, distance).order_by(distance).limit(limit)
+
+        async with self._session() as session:
+            rows = (await session.execute(query)).all()
+
+        return [_precedent(row, similarity=1 - float(d)) for row, d in rows]
+
+    async def review_precedent(
+        self,
+        evaluation_id: uuid.UUID,
+        source: PrecedentSource,
+        outcome: str,
+        rule_ids: list[str],
+        reason: str,
+    ) -> None:
+        statement = (
+            update(PrecedentRow)
+            .where(PrecedentRow.evaluation_id == evaluation_id)
+            .values(
+                source=source,
+                outcome=outcome,
+                rule_ids=rule_ids,
+                reason=reason,
+                updated_at=func.now(),
+            )
+        )
+
+        async with self._session.begin() as session:
+            await session.execute(statement)
+
+    async def delete_seed_precedents(self) -> None:
+        async with self._session.begin() as session:
+            await session.execute(delete(PrecedentRow).where(PrecedentRow.source == "seed"))
+
+    async def list_precedents(self, limit: int = 200) -> list[Precedent]:
+        query = select(PrecedentRow).order_by(PrecedentRow.updated_at.desc()).limit(limit)
+
+        async with self._session() as session:
+            rows = (await session.scalars(query)).all()
+
+        return [_precedent(row) for row in rows]
+
+    # --- simulated actions -------------------------------------------------
+
+    async def add_action(
+        self,
+        evaluation_id: uuid.UUID,
+        operation: str,
+        title: str,
+        body: str,
+        authorized_by: str,
+    ) -> ActionRecord:
+        statement = (
+            insert(SimulatedActionRow)
+            .values(
+                evaluation_id=evaluation_id,
+                operation=operation,
+                title=title,
+                body=body,
+                authorized_by=authorized_by,
+            )
+            .returning(SimulatedActionRow)
+        )
+
+        async with self._session.begin() as session:
+            row = (await session.scalars(statement)).one()
+
+        return ActionRecord.model_validate(row, from_attributes=True)
+
+    async def list_actions(self, evaluation_id: uuid.UUID) -> list[ActionRecord]:
+        query = (
+            select(SimulatedActionRow)
+            .where(SimulatedActionRow.evaluation_id == evaluation_id)
+            .order_by(SimulatedActionRow.id)
+        )
+
+        async with self._session() as session:
+            rows = (await session.scalars(query)).all()
+
+        return [ActionRecord.model_validate(row, from_attributes=True) for row in rows]
+
     async def close(self) -> None:
         await self.engine.dispose()
+
+
+def _precedent(row: PrecedentRow, similarity: float | None = None) -> Precedent:
+    return Precedent(
+        case_id=row.case_id,
+        description=row.description,
+        outcome=row.outcome,
+        rule_ids=row.rule_ids,
+        reason=row.reason,
+        source=row.source,
+        similarity=similarity,
+    )

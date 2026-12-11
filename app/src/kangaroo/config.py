@@ -29,6 +29,7 @@ class Role(StrEnum):
     SUPERVISOR = "supervisor"
     EVIDENCE = "evidence"
     ADJUDICATOR = "adjudicator"
+    ACTION = "action"
 
 
 class Settings(BaseSettings):
@@ -42,13 +43,18 @@ class Settings(BaseSettings):
     kangaroo_model_supervisor: str = ""
     kangaroo_model_evidence: str = ""
     kangaroo_model_adjudicator: str = ""
+    kangaroo_model_action: str = ""
 
     # Shared across roles; OpenRouter's free tier allows about 20 requests a minute.
     llm_requests_per_minute: float = 16
 
-    # Workers AI, for the Clef-flash decision model (kangaroo.ai.decision_model).
+    # Workers AI: precedent embeddings, and the Clef-flash decision model
+    # (kangaroo.ai.decision_model).
     cloudflare_account_id: str = ""
     cloudflare_api_token: SecretStr = SecretStr("")
+    kangaroo_embedding_model: str = "@cf/baai/bge-base-en-v1.5"
+    # Past decisions given to the adjudicator for each case.
+    kangaroo_precedent_count: int = 3
 
     database_url: SecretStr = SecretStr("")
 
@@ -63,6 +69,7 @@ class Settings(BaseSettings):
             Role.SUPERVISOR: self.kangaroo_model_supervisor,
             Role.EVIDENCE: self.kangaroo_model_evidence,
             Role.ADJUDICATOR: self.kangaroo_model_adjudicator,
+            Role.ACTION: self.kangaroo_model_action,
         }
 
         return per_role[role].strip() or self.kangaroo_model_default

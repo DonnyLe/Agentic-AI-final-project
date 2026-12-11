@@ -31,7 +31,9 @@ EVIDENCE_TASKS = """- duplicate_search: search open tickets for a matching defec
 - ticket_details: read a specific ticket
 - dependency_check: registry and upstream-issue lookups for a blamed library
 - roster_check: roster, owners and recorded approvals
-- transcript_check: re-read specific transcript segments"""
+- transcript_check: re-read specific transcript segments
+- availability_check: attendee resolution, working hours, calendar conflicts and the hold draft
+- code_change_check: repository diff and components, sandbox test results, PR drafts"""
 
 
 def rules_text(policy: Policy, tier: Tier) -> str:

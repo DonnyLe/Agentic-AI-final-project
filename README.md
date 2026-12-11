@@ -1,25 +1,37 @@
 # Kangaroo
 
-Policy-governed meeting action agent (CS4973 FP3 alpha). A reviewer picks a meeting
-case, runs it through a LangGraph multi-agent workflow (intake, supervisor, evidence,
-adjudicator, code guards), watches the agent trace live, and gets a decision with the
-broken policy rules, evidence, rationale and proposed action. T1 and T2 actions are
-supported; T3/T4 actions are marked `unsupported`. Approve/Reject only records the
-reviewer's decision; nothing is executed.
+Policy-governed meeting action agent (CS4973 final project). A reviewer works through a
+queue of meeting cases. Each case runs through a LangGraph multi-agent workflow (intake,
+precedent search, supervisor, evidence, adjudicator, code guards, action agent), and the
+reviewer gets a decision with the broken policy rules, the evidence and its sources, the
+past decisions the adjudicator saw, and a proposed action. Approving runs the action in
+Kangaroo's simulated team systems. Rejecting records the correct outcome and a reason,
+and later similar cases retrieve that decision.
 
-- `app/`: Python backend (FastAPI, LangGraph, SQLAlchemy + Alembic, Postgres)
+- `app/`: Python backend (FastAPI, LangGraph, SQLAlchemy + Alembic, Postgres + pgvector)
 - `frontend/`: React reviewer UI (Vite, Tailwind)
-- `data/`: FP2 policy, corpus and golden labels
-- `docs/`: plans and alpha eval results
+- `data/`: policy, corpus, golden labels and seed precedents
+- `eval/`: saved evaluation results and the scored report
+- `docs/`: reports and plans
 
-## Scope of this release
+## How a case flows
 
-This alpha covers T1 (record) and T2 (ticket) actions only. T3 (coordination) and
-T4 (code change) are out of scope for this release and will be completed in a later
-version. The policy needs evidence for them that the alpha can't collect yet: live
-calendar availability for T3, and the exact diff plus sandbox test results for T4.
-Until then, intake classifies the action and code sends any T3/T4 case straight to
-`unsupported` without asking a model, so a human reviewer handles it.
+1. **Intake** (LLM) classifies the candidate action's tier (T1-T4) and its proposers.
+2. **Precedent search** (code) embeds a short case description with Cloudflare Workers AI
+   and finds the most similar past decisions in Postgres (pgvector cosine distance).
+3. **Supervisor** (LLM) picks evidence tasks, adjudicates, or escalates. At most two
+   evidence rounds.
+4. **Evidence agent** (LLM + 8 read-only tools) gathers findings with sources.
+5. **Adjudicator** (LLM) rules on the case with the findings and past decisions. **Guards**
+   (code) check the rules and pick the operation from a fixed ladder.
+6. **Action agent** (LLM, no tools) drafts the note, ticket, hold, PR or plan.
+7. The runner saves the decision as a precedent. T1 notes and refusal logs run at once;
+   everything else waits in the review queue. Only code calls the write tool
+   (`perform_action`): automatically for those two, otherwise after a reviewer approves.
+
+A proposer can't approve their own action. A reviewer who rejects picks the correct
+outcome (`none` or a tier and its rules) and gives a reason; the original action doesn't
+run, and the saved precedent is updated so later cases see the correction.
 
 ## Prerequisites
 
@@ -27,6 +39,7 @@ Until then, intake classifies the action and code sends any T3/T4 case straight 
 - [Bun](https://bun.sh/) 1.4+ and Node 22.18+
 - Docker (for the local Postgres)
 - An [OpenRouter](https://openrouter.ai/keys) API key (free models work)
+- A Cloudflare account ID and an API token with Workers AI access (precedent embeddings)
 
 ## Setup
 
@@ -36,9 +49,10 @@ docker compose up -d
 
 # Backend
 cd app
-cp .env.example .env        # fill in OPENROUTER_API_KEY; DATABASE_URL already points at local Postgres
+cp .env.example .env        # fill in OPENROUTER_API_KEY and CLOUDFLARE_*; DATABASE_URL points at local Postgres
 uv sync
 uv run alembic upgrade head
+uv run python -m kangaroo.seed   # corpus, golden labels, seed precedents
 
 # Frontend
 cd ../frontend
@@ -55,7 +69,8 @@ cd app && uv run uvicorn kangaroo.app:app --port 8000 --reload
 cd frontend && bun run dev
 ```
 
-Open the UI, pick a case, and press **Run case**.
+Open the UI, pick a case, and press **Run case**. Runs that need a reviewer show up under
+**Review queue**.
 
 ## Environments
 
@@ -66,6 +81,25 @@ gitignored.
 ```bash
 KANGAROO_ENV=prod uv run alembic upgrade head      # migrate Neon
 ```
+
+## Evaluation
+
+The eval runs Kangaroo and a one-call baseline (full policy and full case, no tools, no
+other agents, no past decisions, same model as the adjudicator) three times on every case
+in `data/golden.csv`. It calls the agents directly and never touches the app database:
+each run searches an in-memory store loaded with `data/precedents_seed.jsonl`, and
+nothing a run decides is saved back.
+
+```bash
+cd app
+uv run python -m kangaroo.evaluation.run      # writes eval/results.csv and eval/run_meta.json
+uv run python -m kangaroo.evaluation.score    # writes eval/report.md (Tables 1 and 2, mismatches)
+```
+
+The run script only reads the case IDs from `golden.csv` and only `id` and `content`
+from the corpus. It skips rows already saved, so an interrupted run resumes;
+`--rerun-outages` retries runs that failed because of rate limits or provider errors.
+The scoring script is the only code that reads the labels.
 
 ## Tests and checks
 
@@ -83,7 +117,9 @@ mise install                  # uv, bun and node at the pinned versions
 mise run install              # uv sync + bun install
 mise run db:up                # local Postgres
 mise run db:dev:migrate:up    # alembic upgrade head
+mise run db:dev:seed          # corpus, golden labels, seed precedents
 mise run dev                  # API on :8000 and UI on :5173
+mise run eval                 # run the evaluation, then score it
 mise run check                # what CI runs: lint, format check, typecheck, tests
 mise run fix                  # lint autofixes + format
 ```
@@ -107,6 +143,7 @@ Migrations also run on container start, so a deploy never boots against an old s
    `app/.env.prod`) and optionally `KANGAROO_ACCESS_TOKEN`. With a token set, the UI
    asks for it once and keeps it in the browser.
 3. Before the first deploy, run `mise run db:prod:migrate:status` and, if needed,
-   `db:prod:migrate:up`.
+   `db:prod:migrate:up`, then `mise run db:prod:seed` to load the seed precedents.
+   Also set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` on the service.
 
 The free plan sleeps after 15 minutes idle, so the first request after that is slow.

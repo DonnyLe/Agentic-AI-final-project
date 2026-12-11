@@ -14,7 +14,9 @@ class TraceKind(StrEnum):
     FINDINGS = "findings"
     ADJUDICATION = "adjudication"
     GUARD = "guard"
+    PRECEDENTS = "precedents"
     DECISION = "decision"
+    ACTION = "action"
     ERROR = "error"
 
 

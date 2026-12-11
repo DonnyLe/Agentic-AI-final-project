@@ -12,8 +12,6 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 
 type Tier = Literal["T1", "T2", "T3", "T4"]
 
-SUPPORTED_TIERS: frozenset[str] = frozenset({"T1", "T2"})
-
 
 class Segment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
