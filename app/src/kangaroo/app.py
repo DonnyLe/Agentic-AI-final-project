@@ -13,7 +13,7 @@ from scalar_fastapi import AgentScalarConfig, get_scalar_api_reference
 
 from kangaroo.ai.agents.graph import build_graph
 from kangaroo.ai.agents.runner import RunService
-from kangaroo.ai.embeddings import CloudflareEmbedder
+from kangaroo.ai.embeddings import build_embedder
 from kangaroo.ai.llm import OpenAICompatibleModels
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.api.middlewares.auth import require_token
@@ -34,10 +34,10 @@ def production_services(settings: Settings) -> Services:
     loaded_policy = load_policy()
     models = OpenAICompatibleModels(settings)
     repo = PostgresRepository(make_engine(settings.async_database_url))
-    embedder = CloudflareEmbedder.from_settings(settings)
+    embedder = build_embedder(settings)
 
     if embedder is None:
-        logger.warning("CLOUDFLARE_* not set: runs will decide without precedents")
+        logger.warning("No embedder configured: runs will decide without precedents")
 
     precedents = PrecedentIndex(embedder, repo, settings.kangaroo_precedent_count)
     run_service = RunService(
