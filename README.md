@@ -17,8 +17,8 @@ and later similar cases retrieve that decision.
 ## How a case flows
 
 1. **Intake** (LLM) classifies the candidate action's tier (T1-T4) and its proposers.
-2. **Precedent search** (code) embeds a short case description with Cloudflare Workers AI
-   and finds the most similar past decisions in Postgres (pgvector cosine distance).
+2. **Precedent search** (code) embeds a short case description (Cloudflare Workers AI, or a
+   local Ollama model) and finds the most similar past decisions in Postgres (pgvector cosine distance).
 3. **Supervisor** (LLM) picks evidence tasks, adjudicates, or escalates. At most two
    evidence rounds.
 4. **Evidence agent** (LLM + 8 read-only tools) gathers findings with sources.
@@ -39,7 +39,8 @@ run, and the saved precedent is updated so later cases see the correction.
 - [Bun](https://bun.sh/) 1.4+ and Node 22.18+
 - Docker (for the local Postgres)
 - An [OpenRouter](https://openrouter.ai/keys) API key (free models work)
-- A Cloudflare account ID and an API token with Workers AI access (precedent embeddings)
+- For precedent embeddings, either a Cloudflare account ID and an API token with Workers AI
+  access, or a local [Ollama](https://ollama.com) with `nomic-embed-text` pulled (see below)
 
 ## Setup
 
@@ -49,7 +50,7 @@ docker compose up -d
 
 # Backend
 cd app
-cp .env.example .env        # fill in OPENROUTER_API_KEY and CLOUDFLARE_*; DATABASE_URL points at local Postgres
+cp .env.example .env        # fill in OPENROUTER_API_KEY and CLOUDFLARE_* (or the Ollama option below); DATABASE_URL points at local Postgres
 uv sync
 uv run alembic upgrade head
 uv run python -m kangaroo.seed   # corpus, golden labels, seed precedents
@@ -58,6 +59,21 @@ uv run python -m kangaroo.seed   # corpus, golden labels, seed precedents
 cd ../frontend
 bun install
 ```
+
+### Embedding with Ollama instead of Cloudflare
+
+To run precedent search without a Cloudflare account, pull an embedding model and select it
+in `app/.env`, then re-seed:
+
+```bash
+ollama pull nomic-embed-text
+# app/.env
+KANGAROO_EMBEDDER=ollama                          # embeds via LLM_BASE_URL/embeddings
+KANGAROO_OLLAMA_EMBEDDING_MODEL=nomic-embed-text  # default; must return 768 dimensions
+```
+
+Use one embedding model per database: vectors from different models aren't comparable, so
+re-seed after switching and keep the deployed (Neon) database on Cloudflare.
 
 ## Run locally
 
@@ -144,6 +160,7 @@ Migrations also run on container start, so a deploy never boots against an old s
    asks for it once and keeps it in the browser.
 3. Before the first deploy, run `mise run db:prod:migrate:status` and, if needed,
    `db:prod:migrate:up`, then `mise run db:prod:seed` to load the seed precedents.
-   Also set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` on the service.
+   Also set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` on the service. The deployed
+   service embeds with Cloudflare (`KANGAROO_EMBEDDER=cloudflare` in `render.yaml`).
 
 The free plan sleeps after 15 minutes idle, so the first request after that is slow.
