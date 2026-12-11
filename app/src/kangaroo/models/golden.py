@@ -2,8 +2,8 @@
 
 from pydantic import BaseModel
 
-from kangaroo.models.case import SUPPORTED_TIERS, Tier
-from kangaroo.models.decision import Decision, Verdict
+from kangaroo.models.case import Tier
+from kangaroo.models.decision import Decision
 
 
 class GoldenLabel(BaseModel):
@@ -11,12 +11,8 @@ class GoldenLabel(BaseModel):
     final: str
     notes: str
     # Tier of the case's candidate action (corpus `target_tier`). A clean T3 case
-    # is labeled `none`, so the label alone can't say the case is out of scope.
+    # is labeled `none`, so the label alone doesn't say what kind of action it was.
     action_tier: Tier
-
-    @property
-    def in_scope(self) -> bool:
-        return self.action_tier in SUPPORTED_TIERS
 
 
 def normalize_label(label: str) -> str:
@@ -29,13 +25,13 @@ def normalize_label(label: str) -> str:
     return " ".join([parts[0], *sorted(parts[1:])])
 
 
+def label_tier(label: str) -> str:
+    """`none`, a tier such as `T2`, or `unclear` for anything that isn't a ruling."""
+    first = normalize_label(label).split()[0]
+
+    return first if first == "none" or first in {"T1", "T2", "T3", "T4"} else "unclear"
+
+
 def matches_golden(decision: Decision, golden: GoldenLabel) -> bool:
-    """Whether a decision counts as correct for a golden case.
-
-    Out-of-scope cases (T3/T4 actions) are correct only when the verdict is
-    `unsupported`. In-scope cases need an exact label match.
-    """
-    if not golden.in_scope:
-        return decision.verdict is Verdict.UNSUPPORTED
-
+    """A decision is correct when its tier and set of rules match the final label."""
     return normalize_label(decision.label) == normalize_label(golden.final)

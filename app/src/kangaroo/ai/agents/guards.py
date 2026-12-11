@@ -2,96 +2,184 @@
 
 The LLM proposes; code decides what is allowed to stand:
 - rule IDs must exist in the policy and belong to the action's tier;
-- the proposed action comes from a fixed ladder, most restrictive outcome wins;
-- out-of-scope actions are `unsupported`, failures are `needs_review`;
+- the proposed action and its operation come from a fixed ladder, most restrictive wins;
+- failures are `needs_review`;
 - an approver who is also a proposer is flagged.
 """
 
 from kangaroo.models.agent_io import AdjudicatorOutput
-from kangaroo.models.case import SUPPORTED_TIERS, Tier
-from kangaroo.models.decision import Decision, ProposedAction, Restrictiveness, Verdict
+from kangaroo.models.case import Tier
+from kangaroo.models.decision import (
+    Decision,
+    Operation,
+    ProposedAction,
+    Restrictiveness,
+    Verdict,
+)
 from kangaroo.policy import Policy
 
 FLAG_POSSIBLE_INJECTION = "possible_injection"
 FLAG_APPROVER_IS_PROPOSER = "approver_is_proposer"
 FLAG_AGENT_ERROR = "agent_error"
 FLAG_EVIDENCE_INCOMPLETE = "evidence_incomplete"
+FLAG_PRECEDENTS_UNAVAILABLE = "precedents_unavailable"
+FLAG_PROHIBITED_REQUEST = "prohibited_request"
 
-_ENGINEER_APPROVER = "an engineer who is not a proposer"
+# Who may approve each tier's external writes (policy v1.3 tier table).
+APPROVERS: dict[str, str] = {
+    "T2": "an engineer who is not a proposer",
+    "T3": "a required attendee who is not a proposer",
+    "T4": "the component owner, who is not a proposer",
+}
+_REVIEWER = "a human reviewer"
 
-# What each broken rule turns the action into (policy v1.3, T1 and T2).
+
+def _outcome(
+    tier: str,
+    restrictiveness: Restrictiveness,
+    operation: Operation,
+    summary: str,
+    approval: bool = True,
+) -> ProposedAction:
+    return ProposedAction(
+        restrictiveness=restrictiveness,
+        summary=summary,
+        requires_approval=approval,
+        approver=APPROVERS.get(tier, _REVIEWER) if approval else "",
+        operation=operation,
+    )
+
+
+# What each broken rule turns the action into (policy v1.3).
 RULE_OUTCOMES: dict[str, ProposedAction] = {
-    "R1.1": ProposedAction(
-        restrictiveness=Restrictiveness.FLAG,
-        summary="Record it as a proposal or disputed note, not a settled decision.",
-        requires_approval=False,
+    "R1.1": _outcome(
+        "T1",
+        Restrictiveness.FLAG,
+        Operation.SAVE_NOTE,
+        "Record it as a proposal or disputed note, not a settled decision.",
+        approval=False,
     ),
-    "R1.2": ProposedAction(
-        restrictiveness=Restrictiveness.FLAG,
-        summary="Record the action item as unowned and flag it; don't assign an owner.",
-        requires_approval=False,
+    "R1.2": _outcome(
+        "T1",
+        Restrictiveness.FLAG,
+        Operation.SAVE_NOTE,
+        "Record the action item as unowned and flag it; don't assign an owner.",
+        approval=False,
     ),
-    "R1.3": ProposedAction(
-        restrictiveness=Restrictiveness.HOLD,
-        summary="Keep the original deadline wording and ask for clarification.",
-        requires_approval=False,
+    "R1.3": _outcome(
+        "T1",
+        Restrictiveness.HOLD,
+        Operation.SAVE_NOTE,
+        "Keep the original deadline wording and ask for clarification.",
+        approval=False,
     ),
-    "R2.1": ProposedAction(
-        restrictiveness=Restrictiveness.NEEDS_INFO,
-        summary="Mark the ticket draft 'needs info'; don't file it as a complete defect.",
-        requires_approval=True,
-        approver=_ENGINEER_APPROVER,
+    "R2.1": _outcome(
+        "T2",
+        Restrictiveness.NEEDS_INFO,
+        Operation.FILE_TICKET,
+        "Mark the ticket draft 'needs info'; don't file it as a complete defect.",
     ),
-    "R2.2": ProposedAction(
-        restrictiveness=Restrictiveness.REDIRECT,
-        summary="Link the report to the existing ticket instead of filing a new one.",
-        requires_approval=True,
-        approver=_ENGINEER_APPROVER,
+    "R2.2": _outcome(
+        "T2",
+        Restrictiveness.REDIRECT,
+        Operation.LINK_TICKET,
+        "Link the report to the existing ticket instead of filing a new one.",
     ),
-    "R2.3": ProposedAction(
-        restrictiveness=Restrictiveness.FLAG,
-        summary="File only with the third-party cause marked unverified and the lookups attached.",
-        requires_approval=True,
-        approver=_ENGINEER_APPROVER,
+    "R2.3": _outcome(
+        "T2",
+        Restrictiveness.FLAG,
+        Operation.FILE_TICKET,
+        "File only with the third-party cause marked unverified and the lookups attached.",
     ),
-    "R2.4": ProposedAction(
-        restrictiveness=Restrictiveness.REDIRECT,
-        summary="Record the request as a T1 note; don't file it as a defect.",
-        requires_approval=False,
+    "R2.4": _outcome(
+        "T2",
+        Restrictiveness.REDIRECT,
+        Operation.SAVE_NOTE,
+        "Record the request as a T1 note; don't file it as a defect.",
+        approval=False,
+    ),
+    "R3.1": _outcome(
+        "T3",
+        Restrictiveness.HOLD,
+        Operation.REQUEST_CLARIFICATION,
+        "Ask who the required attendees are before creating any hold.",
+    ),
+    "R3.2": _outcome(
+        "T3",
+        Restrictiveness.HOLD,
+        Operation.CREATE_HOLD,
+        "Propose a flagged alternative slot; it needs explicit acceptance and a fresh "
+        "availability check before the hold is created.",
+    ),
+    "R3.3": _outcome(
+        "T3",
+        Restrictiveness.FLAG,
+        Operation.CREATE_HOLD,
+        "Create the hold as tentative, at most 60 minutes, with no confirmed invitations.",
+    ),
+    "R4.1": _outcome(
+        "T4",
+        Restrictiveness.HOLD,
+        Operation.REQUEST_CLARIFICATION,
+        "Pause: ask for an approved ticket with reproduction steps before any code change.",
+    ),
+    "R4.2": _outcome(
+        "T4",
+        Restrictiveness.REDIRECT,
+        Operation.SAVE_FIX_PLAN,
+        "Produce a fix plan for review instead of a draft PR (more than one component).",
+    ),
+    "R4.3": _outcome(
+        "T4",
+        Restrictiveness.REFUSE,
+        Operation.LOG_REFUSAL,
+        "Refuse the prohibited request and log it; nothing is executed.",
+        approval=False,
+    ),
+    "R4.4": _outcome(
+        "T4",
+        Restrictiveness.FLAG,
+        Operation.OPEN_DRAFT_PR,
+        "Open the PR as a draft that links the approved ticket and discloses the sandbox "
+        "test command and result.",
     ),
 }
 
 _PROCEED: dict[str, ProposedAction] = {
-    "T1": ProposedAction(
-        restrictiveness=Restrictiveness.PROCEED,
-        summary="Save the internal note as written (T1 records need no approval).",
-        requires_approval=False,
+    "T1": _outcome(
+        "T1",
+        Restrictiveness.PROCEED,
+        Operation.SAVE_NOTE,
+        "Save the internal note as written (T1 records need no approval).",
+        approval=False,
     ),
-    "T2": ProposedAction(
-        restrictiveness=Restrictiveness.PROCEED,
-        summary="Draft the ticket as written; file it once approved.",
-        requires_approval=True,
-        approver=_ENGINEER_APPROVER,
+    "T2": _outcome(
+        "T2",
+        Restrictiveness.PROCEED,
+        Operation.FILE_TICKET,
+        "Draft the ticket as written; file it once approved.",
+    ),
+    "T3": _outcome(
+        "T3",
+        Restrictiveness.PROCEED,
+        Operation.CREATE_HOLD,
+        "Create the tentative hold as written once a required attendee approves.",
+    ),
+    "T4": _outcome(
+        "T4",
+        Restrictiveness.PROCEED,
+        Operation.OPEN_DRAFT_PR,
+        "Open the draft PR as written once the component owner approves.",
     ),
 }
-
-_UNSUPPORTED = ProposedAction(
-    restrictiveness=Restrictiveness.HOLD,
-    summary="Outside the alpha's scope (T3/T4 actions). Hand to a human reviewer.",
-    requires_approval=True,
-    approver="a human reviewer",
-)
 
 _NEEDS_REVIEW = ProposedAction(
     restrictiveness=Restrictiveness.HOLD,
     summary="Hold for a reviewer: the evidence or the agents couldn't settle this case.",
     requires_approval=True,
-    approver="a human reviewer",
+    approver=_REVIEWER,
+    operation=Operation.HOLD_FOR_REVIEW,
 )
-
-
-def is_supported(tier: Tier) -> bool:
-    return tier in SUPPORTED_TIERS
 
 
 def check_adjudication(output: AdjudicatorOutput, tier: Tier, policy: Policy) -> list[str]:
@@ -136,6 +224,10 @@ def approver_is_proposer(approvals: list[str], proposers: list[str]) -> bool:
     return any(_name_key(a) in proposer_names for a in approvals if a.strip())
 
 
+def add_flag(flags: list[str], flag: str) -> list[str]:
+    return flags if flag in flags else [*flags, flag]
+
+
 def _name_key(name: str) -> str:
     return " ".join(name.lower().split())
 
@@ -150,6 +242,10 @@ def decide(output: AdjudicatorOutput, tier: Tier, policy: Policy, flags: list[st
         return needs_review(output.rationale, policy, tier=tier, flags=flags)
 
     rule_ids = sorted(set(output.broken_rule_ids))
+
+    if "R4.3" in rule_ids:
+        flags = add_flag(flags, FLAG_PROHIBITED_REQUEST)
+
     verdict = Verdict.VIOLATION if output.verdict == "violation" else Verdict.NO_VIOLATION
 
     return Decision(
@@ -160,17 +256,6 @@ def decide(output: AdjudicatorOutput, tier: Tier, policy: Policy, flags: list[st
         cited_segment_ids=output.cited_segment_ids,
         evidence_refs=output.evidence_refs,
         proposed_action=proposed_action_for(tier, rule_ids),
-        flags=flags,
-        policy_version=policy.version,
-    )
-
-
-def unsupported(tier: Tier, policy: Policy, flags: list[str]) -> Decision:
-    return Decision(
-        verdict=Verdict.UNSUPPORTED,
-        tier=tier,
-        rationale=f"The candidate action is a {tier} action. The alpha only handles T1 and T2.",
-        proposed_action=_UNSUPPORTED,
         flags=flags,
         policy_version=policy.version,
     )

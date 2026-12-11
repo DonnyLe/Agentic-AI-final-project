@@ -17,6 +17,7 @@ from kangaroo.models.agent_io import (
 )
 from kangaroo.models.case import Case
 from kangaroo.models.decision import Decision
+from kangaroo.models.precedent import Precedent
 from kangaroo.models.trace import TraceEvent, TraceKind
 from kangaroo.policy import Policy
 
@@ -42,6 +43,11 @@ class RunState(BaseModel):
     evidence_request: EvidenceRequest | None = None
     evidence_requests: int = 0
     flags: list[str] = Field(default_factory=list)
+    # Short case description and its embedding, kept so the runner can save the decision
+    # as a precedent without embedding it again.
+    description: str = ""
+    embedding: list[float] | None = None
+    precedents: list[Precedent] = Field(default_factory=list)
     decision: Decision | None = None
 
 
@@ -53,8 +59,7 @@ def emit(node: str, kind: TraceKind, message: str, **payload: JsonValue) -> None
     get_stream_writer()(TraceEvent(node=node, kind=kind, message=message, payload=payload))
 
 
-def add_flag(flags: list[str], flag: str) -> list[str]:
-    return flags if flag in flags else [*flags, flag]
+add_flag = guards.add_flag
 
 
 def guarded(name: str, policy: Policy) -> Callable[[Node], Node]:

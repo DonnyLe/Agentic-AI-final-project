@@ -4,7 +4,13 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from kangaroo.db.records import EvaluationRecord, ReviewChoice, ReviewRecord, TraceRecord
+from kangaroo.db.records import (
+    ActionRecord,
+    EvaluationRecord,
+    ReviewChoice,
+    ReviewRecord,
+    TraceRecord,
+)
 from kangaroo.models.case import CaseContent
 from kangaroo.policy import Rule
 
@@ -37,12 +43,16 @@ class RunDetail(BaseModel):
     evaluation: EvaluationRecord
     trace: list[TraceRecord]
     reviews: list[ReviewRecord]
+    actions: list[ActionRecord]
 
 
 class NewReview(BaseModel):
     decision: ReviewChoice
     reviewer: str = Field(min_length=1, max_length=128)
+    # With reject: the reason for the outcome the reviewer chose (required).
     note: str = Field(default="", max_length=2000)
+    # With reject: the correct outcome, `none` or a tier and its rules, e.g. `T2 R2.2`.
+    outcome: str | None = Field(default=None, max_length=64)
 
 
 class PolicyView(BaseModel):

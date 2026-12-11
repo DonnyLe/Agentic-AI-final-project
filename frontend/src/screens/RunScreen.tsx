@@ -5,9 +5,10 @@ import {
   ApiError,
   api,
   type Evaluation,
-  type Json,
   type Review,
+  type Rule,
   type Segment,
+  type SimulatedAction,
   type StoredCase,
   type TraceRecord,
   useApi,
@@ -15,32 +16,30 @@ import {
 } from "@/api.ts";
 import { AsciiSpinner } from "@/components/Ascii.tsx";
 import { DitherField } from "@/components/DitherField.tsx";
+import {
+  allFindings,
+  EvidenceList,
+  findingsOf,
+  PastDecisions,
+  ProposedActionCard,
+  ReviewForm,
+  ReviewHistory,
+  RulesList,
+} from "@/components/Review.tsx";
 import { type AgentActivity, IDLE, Notice, TopBar } from "@/components/Shell.tsx";
-import { VerdictPill } from "@/components/Verdict.tsx";
+import { ReviewBadge, VerdictPill } from "@/components/Verdict.tsx";
 import { navigate } from "@/route.ts";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
-const REVIEWER_KEY = "kangaroo.reviewer";
 
 const FLAG_TEXT = new Map([
   ["possible_injection", "Possible prompt injection in the transcript or evidence"],
   ["approver_is_proposer", "An approver is also a proposer of this action"],
   ["agent_error", "An agent failed during this run"],
   ["evidence_incomplete", "Required evidence was still missing when evidence gathering ended"],
+  ["precedents_unavailable", "Past decisions couldn't be searched for this run"],
+  ["prohibited_request", "Prohibited request (merge, close, delete or permission change)"],
 ]);
-
-type Finding = { task: string; status: string; summary: string; sources: string[] };
-
-function findingsOf(payload: { [key: string]: Json }): Finding[] {
-  const raw = payload.findings;
-
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-
-  // SAFETY: the evidence node writes EvidenceFinding.model_dump() items here (graph.py).
-  return raw as Finding[];
-}
 
 function seconds(evaluation: Evaluation): string {
   if (!evaluation.finished_at) {
@@ -136,6 +135,14 @@ function TraceDetail({ record }: { record: TraceRecord }) {
     );
   }
 
+  if (kind === "precedents" && Array.isArray(payload.precedents)) {
+    return (
+      <p className="mt-1.5 font-mono text-[11px] text-ink-3">
+        {payload.precedents.length} found; listed under "Past decisions used"
+      </p>
+    );
+  }
+
   if (kind === "guard" && Array.isArray(payload.problems)) {
     return (
       <ul className="mt-1.5 list-disc pl-4 text-[12px] text-ink-2">
@@ -200,91 +207,20 @@ function TraceList({ trace, running }: { trace: TraceRecord[]; running: boolean 
   );
 }
 
-function readReviewer(): string {
-  try {
-    return window.localStorage.getItem(REVIEWER_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function ReviewForm({ evaluation, onSaved }: { evaluation: Evaluation; onSaved: () => void }) {
-  const [reviewer, setReviewer] = useState(readReviewer);
-  const [note, setNote] = useState("");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  const submit = (decision: Review["decision"]) => async () => {
-    setSaving(true);
-    setError("");
-
-    try {
-      window.localStorage.setItem(REVIEWER_KEY, reviewer);
-    } catch {
-      // Storage blocked; the name just won't be remembered.
-    }
-
-    try {
-      await api.review(evaluation.id, decision, reviewer.trim(), note.trim());
-      setNote("");
-      onSaved();
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "Couldn't save the review.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const disabled = saving || !reviewer.trim();
-
-  return (
-    <form className="space-y-2">
-      <div className="flex gap-2">
-        <input
-          value={reviewer}
-          onChange={(event) => setReviewer(event.target.value)}
-          placeholder="Your name"
-          className="w-1/3 min-w-0 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-3"
-        />
-        <input
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="Note (optional)"
-          className="min-w-0 flex-1 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-3"
-        />
-      </div>
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={submit("approve")}
-          disabled={disabled}
-          className="flex-1 rounded-lg bg-ink py-2.5 text-sm font-medium text-cream hover:bg-ink-2 disabled:opacity-40"
-        >
-          Approve
-        </button>
-        <button
-          type="button"
-          onClick={submit("reject")}
-          disabled={disabled}
-          className="flex-1 rounded-lg border border-line bg-white py-2.5 text-sm font-medium text-ink-2 hover:border-bad/40 hover:text-bad disabled:opacity-40"
-        >
-          Reject
-        </button>
-      </div>
-      {error && <Notice tone="error">{error}</Notice>}
-    </form>
-  );
-}
-
 interface DecisionPanelProps {
   evaluation: Evaluation | null;
   running: boolean;
+  trace: TraceRecord[];
   reviews: Review[];
+  actions: SimulatedAction[];
+  rules: Rule[];
   onReviewed: () => void;
 }
 
-function DecisionPanel({ evaluation, running, reviews, onReviewed }: DecisionPanelProps) {
+function DecisionPanel(props: DecisionPanelProps) {
+  const { evaluation, running, trace, rules } = props;
   const completed = evaluation?.status === "completed";
+  const byId = new Map(rules.map((rule) => [rule.id, rule]));
 
   return (
     <div className="relative flex min-h-full flex-col overflow-hidden rounded-xl border border-line bg-white">
@@ -299,7 +235,10 @@ function DecisionPanel({ evaluation, running, reviews, onReviewed }: DecisionPan
           >
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-medium">Decision</p>
-              <VerdictPill label={evaluation.label} />
+              <div className="flex items-center gap-1.5">
+                <VerdictPill label={evaluation.label} />
+                <ReviewBadge status={evaluation.review_status} />
+              </div>
             </div>
             {evaluation.golden_match !== null && (
               <p className={`mt-2 text-xs ${evaluation.golden_match ? "text-ok" : "text-bad"}`}>
@@ -307,23 +246,14 @@ function DecisionPanel({ evaluation, running, reviews, onReviewed }: DecisionPan
                 {evaluation.golden_label ? ` (${evaluation.golden_label})` : ""}
               </p>
             )}
-            <p className="mt-6 text-xs font-medium text-ink-3">Proposed action</p>
-            <p className="mt-1.5 text-[17px] leading-snug font-medium tracking-[-0.01em]">
-              {evaluation.proposed_action?.summary}
-            </p>
+            <ProposedActionCard evaluation={evaluation} />
             <p className="mt-4 text-[13px] leading-relaxed text-ink-2">{evaluation.rationale}</p>
-            {[...evaluation.cited_segment_ids, ...evaluation.evidence_refs].length > 0 && (
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                {[...evaluation.cited_segment_ids, ...evaluation.evidence_refs].map((ref) => (
-                  <span
-                    key={ref}
-                    className="rounded-md border border-line bg-cream px-2 py-0.5 font-mono text-[11px] text-ink-2"
-                  >
-                    {ref}
-                  </span>
-                ))}
-              </div>
-            )}
+            <RulesList ids={evaluation.rule_ids} rules={byId} />
+            <EvidenceList
+              findings={allFindings(trace)}
+              refs={[...evaluation.cited_segment_ids, ...evaluation.evidence_refs]}
+            />
+            <PastDecisions precedents={evaluation.precedents} />
             {evaluation.flags.length > 0 && (
               <div className="mt-4 space-y-1">
                 {evaluation.flags.map((flag) => (
@@ -334,32 +264,16 @@ function DecisionPanel({ evaluation, running, reviews, onReviewed }: DecisionPan
               </div>
             )}
             <div className="mt-auto border-t border-line pt-4">
-              {reviews.length > 0 && (
-                <ul className="mb-3 space-y-1 text-xs text-ink-2">
-                  {reviews.map((review) => (
-                    <li key={review.id}>
-                      <span
-                        className={
-                          review.decision === "approve"
-                            ? "font-medium text-ok"
-                            : "font-medium text-bad"
-                        }
-                      >
-                        {review.decision === "approve" ? "Approved" : "Rejected"}
-                      </span>{" "}
-                      by {review.reviewer}
-                      {review.note && <span className="text-ink-3"> · {review.note}</span>}
-                    </li>
-                  ))}
-                </ul>
+              <ReviewHistory reviews={props.reviews} actions={props.actions} />
+              {evaluation.review_status === "pending" ? (
+                <ReviewForm evaluation={evaluation} rules={rules} onSaved={props.onReviewed} />
+              ) : (
+                <p className="text-xs text-ink-3">
+                  {evaluation.review_status === "not_required"
+                    ? "Closed without a reviewer: T1 notes and refusal logs need no approval."
+                    : "Reviewed. The decision is saved for similar cases."}
+                </p>
               )}
-              <p className="mb-3 text-xs text-ink-3">
-                {evaluation.proposed_action?.requires_approval
-                  ? `Approver: ${evaluation.proposed_action.approver || "a reviewer"}. `
-                  : ""}
-                Approving records the decision only. Nothing is executed.
-              </p>
-              <ReviewForm evaluation={evaluation} onSaved={onReviewed} />
             </div>
           </motion.div>
         ) : evaluation?.status === "failed" ? (
@@ -395,6 +309,7 @@ interface RunScreenProps {
 export function RunScreen({ caseId, initial, onActivity }: RunScreenProps) {
   const evaluationId = initial?.id ?? null;
   const stored = useApi<StoredCase>(`case:${caseId}`, () => api.getCase(caseId));
+  const policy = useApi("policy", api.policy);
   const { trace, finished } = useRunStream(evaluationId);
   const running = initial?.status === "running" && finished === null;
 
@@ -528,7 +443,10 @@ export function RunScreen({ caseId, initial, onActivity }: RunScreenProps) {
           <DecisionPanel
             evaluation={evaluation}
             running={running}
+            trace={trace}
             reviews={detail.data?.reviews ?? []}
+            actions={detail.data?.actions ?? []}
+            rules={policy.data?.rules ?? []}
             onReviewed={detail.reload}
           />
         </div>

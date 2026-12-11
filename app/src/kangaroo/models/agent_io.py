@@ -36,6 +36,8 @@ class EvidenceTask(StrEnum):
     DEPENDENCY_CHECK = "dependency_check"
     ROSTER_CHECK = "roster_check"
     TRANSCRIPT_CHECK = "transcript_check"
+    AVAILABILITY_CHECK = "availability_check"
+    CODE_CHANGE_CHECK = "code_change_check"
 
 
 class SupervisorDecision(BaseModel):

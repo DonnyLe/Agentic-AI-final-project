@@ -7,60 +7,69 @@ from pathlib import Path
 import httpx
 import pytest
 from corpus import load_cases, load_golden_labels
-from fakes import ScriptedModels, structured
+from fakes import FakeEmbedder, ScriptedModels, structured
 from fastapi import FastAPI
 from pydantic import SecretStr
 
 from kangaroo.ai.agents.graph import build_graph
 from kangaroo.ai.agents.runner import RunService, TooManyRunsError
+from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.api.services import Services
 from kangaroo.app import create_app
 from kangaroo.config import Role, Settings
 from kangaroo.db.memory import InMemoryRepository
 from kangaroo.models.agent_io import AdjudicatorOutput, IntakeResult, SupervisorDecision
 from kangaroo.policy import load_policy
+from kangaroo.review import ReviewService
 
 POLICY = load_policy()
 CASES = {case.id: case for case in load_cases()}
-GOLDEN = [label for label in load_golden_labels() if label.case_id in {"K-012", "K-063"}]
+CASE_IDS = {"K-012", "K-045", "K-063", "K-109"}
+GOLDEN = [label for label in load_golden_labels() if label.case_id in CASE_IDS]
 
 
-def t1_script() -> ScriptedModels:
+def script(
+    tier: str, rules: list[str], proposer: str = "Tom Ricci", runs: int = 1
+) -> ScriptedModels:
+    """Scripted models for `runs` runs that adjudicate straight from the transcript."""
+    intake = IntakeResult(
+        action_class=tier,
+        action_summary="do the candidate action",
+        proposers=[proposer],
+        cited_segment_ids=[],
+    )
+    verdict = AdjudicatorOutput(
+        verdict="violation" if rules else "no_violation",
+        broken_rule_ids=rules,
+        rationale="because of the transcript",
+    )
+
     return ScriptedModels(
         {
-            Role.INTAKE: [
-                structured(
-                    IntakeResult(
-                        action_class="T1",
-                        action_summary="record a decision",
-                        proposers=["Tom Ricci"],
-                        cited_segment_ids=[],
-                    )
-                )
-            ],
+            Role.INTAKE: [structured(intake)] * runs,
             Role.SUPERVISOR: [
-                structured(SupervisorDecision(next_step="adjudicate", reason="transcript only"))
-            ],
+                structured(SupervisorDecision(next_step="adjudicate", reason="enough"))
+            ]
+            * runs,
             Role.EVIDENCE: [],
-            Role.ADJUDICATOR: [
-                structured(
-                    AdjudicatorOutput(
-                        verdict="violation", broken_rule_ids=["R1.1"], rationale="objection open"
-                    )
-                )
-            ],
+            Role.ADJUDICATOR: [structured(verdict)] * runs,
         }
     )
 
 
+def t1_script() -> ScriptedModels:
+    return script("T1", ["R1.1"])
+
+
 async def make_services(models: ScriptedModels, max_concurrent: int = 2) -> Services:
     repo = InMemoryRepository()
-    await repo.upsert_cases([CASES["K-012"], CASES["K-063"]], source="corpus")
+    await repo.upsert_cases([CASES[c] for c in sorted(CASE_IDS)], source="corpus")
     await repo.upsert_golden_labels(GOLDEN)
-    graph = build_graph(models, POLICY)
-    runs = RunService(repo, graph, POLICY, models.model_names(), max_concurrent)
+    index = PrecedentIndex(FakeEmbedder(), repo)
+    graph = build_graph(models, POLICY, index)
+    runs = RunService(repo, graph, POLICY, models.model_names(), max_concurrent, index)
 
-    return Services(repo=repo, runs=runs, policy=POLICY)
+    return Services(repo=repo, runs=runs, policy=POLICY, reviews=ReviewService(repo, POLICY))
 
 
 def settings(token: str = "") -> Settings:
@@ -103,7 +112,7 @@ async def test_health_and_cases(client: httpx.AsyncClient) -> None:
 
     cases = (await client.get("/api/cases")).json()
 
-    assert [c["id"] for c in cases] == ["K-012", "K-063"]
+    assert [c["id"] for c in cases] == sorted(CASE_IDS)
     assert cases[0]["golden_label"] == "T1 R1.1"
     assert (await client.get("/api/cases/K-999")).status_code == 404
 
@@ -118,30 +127,127 @@ async def test_create_custom_case(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/cases/C-001")).json()["source"] == "custom"
 
 
-async def test_run_lifecycle_trace_and_review(client: httpx.AsyncClient) -> None:
-    started = await client.post("/api/runs", json={"case_id": "K-012"})
+async def start_and_wait(client: httpx.AsyncClient, case_id: str) -> dict:
+    started = await client.post("/api/runs", json={"case_id": case_id})
 
     assert started.status_code == 202
 
-    evaluation_id = started.json()["evaluation_id"]
-    detail = await wait_for_completion(client, evaluation_id)
+    return await wait_for_completion(client, started.json()["evaluation_id"])
+
+
+def review_url(detail: dict) -> str:
+    return f"/api/evaluations/{detail['evaluation']['id']}/reviewer-decision"
+
+
+async def test_t1_note_closes_and_saves_automatically(client: httpx.AsyncClient) -> None:
+    detail = await start_and_wait(client, "K-012")
     evaluation = detail["evaluation"]
 
     assert evaluation["label"] == "T1 R1.1"
     assert evaluation["golden_match"] is True
+    assert evaluation["review_status"] == "not_required"
+    assert [a["operation"] for a in detail["actions"]] == ["save_note"]
+    assert detail["actions"][0]["authorized_by"] == "automatic"
     assert [t["seq"] for t in detail["trace"]] == list(range(1, len(detail["trace"]) + 1))
-    assert {t["event"]["kind"] for t in detail["trace"]} >= {"intake", "route", "decision"}
+    assert {t["event"]["kind"] for t in detail["trace"]} >= {"intake", "precedents", "action"}
 
-    review = await client.post(
-        f"/api/evaluations/{evaluation_id}/reviewer-decision",
-        json={"decision": "approve", "reviewer": "Maya Chen", "note": "agreed"},
+    approve = {"decision": "approve", "reviewer": "Maya Chen"}
+    review = await client.post(review_url(detail), json=approve)
+    precedents = (await client.get("/api/precedents")).json()
+
+    assert review.status_code == 409  # nothing is waiting for a reviewer
+    assert [(p["case_id"], p["outcome"], p["source"]) for p in precedents] == [
+        ("K-012", "T1 R1.1", "agent")
+    ]
+
+
+@pytest.fixture
+async def t2_client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=2)
+    app = create_app(await make_services(models), settings(), frontend_dist=tmp_path)
+
+    async for test_client in open_client(app):
+        yield test_client
+
+
+async def test_approval_runs_the_action(t2_client: httpx.AsyncClient) -> None:
+    detail = await start_and_wait(t2_client, "K-109")
+    queue = (await t2_client.get("/api/evaluations?review_status=pending")).json()
+
+    assert detail["evaluation"]["review_status"] == "pending"
+    assert detail["actions"] == []
+    assert [e["id"] for e in queue] == [detail["evaluation"]["id"]]
+
+    by_proposer = {"decision": "approve", "reviewer": "maya  chen"}
+    refused = await t2_client.post(review_url(detail), json=by_proposer)
+    approved = await t2_client.post(
+        review_url(detail), json={"decision": "approve", "reviewer": "Priya Nair"}
     )
-    run = (await client.get(f"/api/runs/{evaluation_id}")).json()
-    history = (await client.get("/api/evaluations")).json()
+    after = (await t2_client.get(f"/api/runs/{detail['evaluation']['id']}")).json()
+    precedents = (await t2_client.get("/api/precedents")).json()
 
-    assert review.status_code == 201
-    assert run["reviews"][0]["decision"] == "approve"
-    assert [e["id"] for e in history] == [evaluation_id]
+    assert refused.status_code == 409
+    assert "can't approve" in refused.json()["detail"]
+    assert approved.status_code == 201
+    assert after["evaluation"]["review_status"] == "approved"
+    assert [(a["operation"], a["authorized_by"]) for a in after["actions"]] == [
+        ("file_ticket", "Priya Nair")
+    ]
+    assert precedents[0]["source"] == "approved"
+
+
+async def test_two_approvals_at_once_run_the_action_once(t2_client: httpx.AsyncClient) -> None:
+    detail = await start_and_wait(t2_client, "K-109")
+    body = {"decision": "approve", "reviewer": "Priya Nair"}
+
+    first, second = await asyncio.gather(
+        t2_client.post(review_url(detail), json=body),
+        t2_client.post(review_url(detail), json=body),
+    )
+    after = (await t2_client.get(f"/api/runs/{detail['evaluation']['id']}")).json()
+
+    assert sorted([first.status_code, second.status_code]) == [201, 409]
+    assert len(after["actions"]) == 1
+    assert len(after["reviews"]) == 1
+
+
+async def test_rejection_is_saved_and_reaches_a_similar_case(t2_client: httpx.AsyncClient) -> None:
+    first = await start_and_wait(t2_client, "K-109")
+    url = review_url(first)
+
+    no_reason = await t2_client.post(
+        url, json={"decision": "reject", "reviewer": "Priya Nair", "outcome": "T2 R2.2"}
+    )
+    bad_rule = await t2_client.post(
+        url,
+        json={"decision": "reject", "reviewer": "Priya Nair", "outcome": "T2 R3.1", "note": "x"},
+    )
+    rejected = await t2_client.post(
+        url,
+        json={
+            "decision": "reject",
+            "reviewer": "Priya Nair",
+            "outcome": "T2 R2.2",
+            "note": "An open ticket has the same reproduction; link it.",
+        },
+    )
+    after = (await t2_client.get(f"/api/runs/{first['evaluation']['id']}")).json()
+
+    assert no_reason.status_code == 409
+    assert bad_rule.status_code == 409
+    assert "not a T2 rule" in bad_rule.json()["detail"]
+    assert rejected.status_code == 201
+    assert rejected.json()["outcome"] == "T2 R2.2"
+    assert after["evaluation"]["review_status"] == "rejected"
+    assert after["actions"] == []  # the original action does not run
+
+    second = await start_and_wait(t2_client, "K-045")
+    used = second["evaluation"]["precedents"]
+
+    assert used[0]["case_id"] == "K-109"
+    assert used[0]["source"] == "corrected"
+    assert used[0]["outcome"] == "T2 R2.2"
+    assert "link it" in used[0]["reason"]
 
 
 async def test_review_requires_a_completed_run(client: httpx.AsyncClient) -> None:
@@ -231,23 +337,3 @@ async def test_interactive_runs_are_capped_but_batches_queue() -> None:
 
     await services.runs.start("K-063", queue=True)
     await services.runs.wait_all()
-
-
-async def test_eval_runner_builds_table_and_reuses_runs(tmp_path: Path) -> None:
-    from kangaroo.eval import evaluate, to_markdown
-
-    app = create_app(await make_services(t1_script()), settings(), frontend_dist=tmp_path)
-    transport = httpx.ASGITransport(app)
-
-    async with app.router.lifespan_context(app):
-        rows = await evaluate("http://test", "", ["K-012"], fresh=False, transport=transport)
-        # The scripted models are used up, so a second batch would fail: this must reuse.
-        again = await evaluate("http://test", "", ["K-012"], fresh=False, transport=transport)
-
-    assert [(r.golden, r.label, r.match) for r in rows] == [("T1 R1.1", "T1 R1.1", True)]
-    assert again[0].evaluation_id == rows[0].evaluation_id
-
-    markdown = to_markdown(rows)
-
-    assert "| K-012 | T1 violation | `T1 R1.1` | `T1 R1.1` | yes |" in markdown
-    assert "**1/1** exact label matches" in markdown

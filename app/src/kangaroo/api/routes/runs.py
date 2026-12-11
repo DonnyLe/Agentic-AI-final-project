@@ -19,6 +19,9 @@ from kangaroo.api.schemas import (
 )
 from kangaroo.api.services import Services, ServicesDep
 from kangaroo.db.records import EvaluationRecord, ReviewRecord
+from kangaroo.models.decision import ReviewStatus
+from kangaroo.models.precedent import Precedent
+from kangaroo.review import ReviewError
 
 SSE_POLL_SECONDS = 0.5
 
@@ -59,6 +62,7 @@ async def _run_detail(svc: Services, evaluation_id: uuid.UUID) -> RunDetail:
         evaluation=evaluation,
         trace=await svc.repo.list_trace(evaluation_id),
         reviews=await svc.repo.list_reviews(evaluation_id),
+        actions=await svc.repo.list_actions(evaluation_id),
     )
 
 
@@ -111,9 +115,20 @@ async def run_events(
 
 @router.get("/evaluations")
 async def list_evaluations(
-    svc: ServicesDep, case_id: str | None = None, limit: int = Query(100, le=500)
+    svc: ServicesDep,
+    case_id: str | None = None,
+    review_status: ReviewStatus | None = None,
+    limit: int = Query(100, le=500),
 ) -> list[EvaluationRecord]:
-    return await svc.repo.list_evaluations(case_id=case_id, limit=limit)
+    """Runs, newest first. `review_status=pending` is the reviewer's queue."""
+    return await svc.repo.list_evaluations(
+        case_id=case_id, limit=limit, review_status=review_status
+    )
+
+
+@router.get("/precedents")
+async def list_precedents(svc: ServicesDep, limit: int = Query(200, le=500)) -> list[Precedent]:
+    return await svc.repo.list_precedents(limit)
 
 
 @router.post(
@@ -121,10 +136,11 @@ async def list_evaluations(
     status_code=status.HTTP_201_CREATED,
 )
 async def add_review(evaluation_id: uuid.UUID, body: NewReview, svc: ServicesDep) -> ReviewRecord:
-    """Records the reviewer's decision. Nothing is executed (alpha: propose only)."""
-    evaluation = await svc.repo.get_evaluation(evaluation_id)
+    """Approve to run the proposed action, or reject with the correct outcome and a reason."""
+    try:
+        if body.decision == "approve":
+            return await svc.reviews.approve(evaluation_id, body.reviewer, body.note)
 
-    if evaluation is None or evaluation.status != "completed":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Only completed runs can be reviewed.")
-
-    return await svc.repo.add_review(evaluation_id, body.decision, body.reviewer, body.note)
+        return await svc.reviews.reject(evaluation_id, body.reviewer, body.note, body.outcome or "")
+    except ReviewError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
