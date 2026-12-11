@@ -29,7 +29,7 @@ from langchain_core.callbacks import get_usage_metadata_callback
 from langgraph.graph.state import CompiledStateGraph
 
 from kangaroo.ai.agents.graph import RunOutcome, build_graph, stream_run
-from kangaroo.ai.embeddings import CloudflareEmbedder
+from kangaroo.ai.embeddings import Embedder, build_embedder
 from kangaroo.ai.llm import OpenAICompatibleModels
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.config import REPO_DIR, Role, get_settings, setup_logging
@@ -131,7 +131,7 @@ class Evaluator:
             return {"error": f"{type(error).__name__}: {error}"}
 
 
-async def seeded_store(embedder: CloudflareEmbedder) -> InMemoryRepository:
+async def seeded_store(embedder: Embedder) -> InMemoryRepository:
     """The starting past decisions every run sees. Nothing is added during the eval."""
     store = InMemoryRepository()
     precedents = load_seed_precedents()
@@ -162,11 +162,12 @@ def _commit() -> str:
 
 async def main(args: argparse.Namespace) -> None:
     settings = get_settings()
-    embedder = CloudflareEmbedder.from_settings(settings)
+    embedder = build_embedder(settings)
 
     if embedder is None and "kangaroo" in args.systems:
         raise SystemExit(
-            "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN: Kangaroo runs need precedents."
+            "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (or KANGAROO_EMBEDDER=ollama): "
+            "Kangaroo runs need precedents."
         )
 
     policy = load_policy()
