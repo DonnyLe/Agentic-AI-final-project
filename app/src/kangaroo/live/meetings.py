@@ -1,0 +1,211 @@
+"""Runs a live meeting: transcript in, actions detected, runs started, approval prompts out.
+
+A meeting keeps an ordered list of events (segments heard, actions detected, checks started,
+prompts ready). The UI replays and follows that list. Detected actions become ordinary cases
+and runs, so approval uses the same review code as the reviewer's queue.
+"""
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Sequence
+from typing import Literal
+
+from pydantic import BaseModel, JsonValue
+
+from kangaroo.ai.agents.runner import CaseNotFoundError, RunService
+from kangaroo.ai.llm import ModelProvider
+from kangaroo.db.records import EvaluationRecord, StoredCase
+from kangaroo.db.repository import Repository
+from kangaroo.live.detector import detect_actions
+from kangaroo.live.source import ReplaySource, TranscriptSource
+from kangaroo.models.case import Case, Segment
+from kangaroo.voice import can_use_voice
+
+logger = logging.getLogger(__name__)
+
+MAX_MEETINGS = 50
+
+type MeetingStatus = Literal["running", "done", "failed"]
+type EventKind = Literal[
+    "segment", "detected", "checking", "prompt", "settled", "run_failed", "done", "failed"
+]
+
+
+class MeetingEvent(BaseModel):
+    seq: int
+    kind: EventKind
+    data: dict[str, JsonValue]
+
+
+class MeetingState(BaseModel):
+    id: str
+    source_case_id: str
+    status: MeetingStatus
+    events: list[MeetingEvent]
+
+
+class MeetingService:
+    def __init__(
+        self,
+        repo: Repository,
+        runs: RunService,
+        models: ModelProvider,
+        detect_every: int = 3,
+        window: int = 12,
+        poll_seconds: float = 0.2,
+        run_timeout_seconds: float = 900,
+    ) -> None:
+        self.repo = repo
+        self.runs = runs
+        self.models = models
+        self.detect_every = detect_every
+        self.window = window
+        self.poll_seconds = poll_seconds
+        self.run_timeout_seconds = run_timeout_seconds
+        self._meetings: dict[str, MeetingState] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    async def start_replay(self, source_case_id: str, delay_seconds: float = 2.0) -> str:
+        """Replay a stored case's transcript as a live meeting. Its evidence stands in for
+        the team's roster and tickets, which a real meeting would look up."""
+        stored = await self.repo.get_case(source_case_id)
+
+        if stored is None:
+            raise CaseNotFoundError(source_case_id)
+
+        source = ReplaySource(stored.case.content.segments, delay_seconds)
+
+        return self.start(stored, source)
+
+    def start(self, stored: StoredCase, source: TranscriptSource) -> str:
+        meeting = MeetingState(
+            id=uuid.uuid4().hex[:12], source_case_id=stored.case.id, status="running", events=[]
+        )
+        self._meetings[meeting.id] = meeting
+
+        while len(self._meetings) > MAX_MEETINGS:
+            del self._meetings[next(iter(self._meetings))]
+
+        task = asyncio.create_task(self._run(meeting, stored, source))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+        return meeting.id
+
+    def get(self, meeting_id: str) -> MeetingState | None:
+        return self._meetings.get(meeting_id)
+
+    async def wait_all(self) -> None:
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+
+    async def shutdown(self) -> None:
+        for task in list(self._tasks):
+            task.cancel()
+
+        await self.wait_all()
+
+    @staticmethod
+    def _emit(meeting: MeetingState, kind: EventKind, **data: JsonValue) -> None:
+        meeting.events.append(MeetingEvent(seq=len(meeting.events) + 1, kind=kind, data=data))
+
+    async def _run(
+        self, meeting: MeetingState, stored: StoredCase, source: TranscriptSource
+    ) -> None:
+        heard: list[Segment] = []
+        known: list[str] = []
+        watchers: list[asyncio.Task[None]] = []
+        since_detection = 0
+
+        try:
+            async for segment in source.segments():
+                heard.append(segment)
+                since_detection += 1
+                self._emit(meeting, "segment", **segment.model_dump())
+
+                if since_detection >= self.detect_every:
+                    since_detection = 0
+                    watchers += await self._detect(meeting, stored, heard, known)
+
+            if since_detection:
+                watchers += await self._detect(meeting, stored, heard, known)
+
+            await asyncio.gather(*watchers)
+            meeting.status = "done"
+            self._emit(meeting, "done")
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.exception("meeting %s failed", meeting.id)
+
+            for watcher in watchers:
+                watcher.cancel()
+
+            meeting.status = "failed"
+            self._emit(meeting, "failed", message=f"{type(error).__name__}: {error}")
+
+    async def _detect(
+        self,
+        meeting: MeetingState,
+        stored: StoredCase,
+        heard: Sequence[Segment],
+        known: list[str],
+    ) -> list[asyncio.Task[None]]:
+        recent = list(heard[-self.window :])
+        watchers: list[asyncio.Task[None]] = []
+
+        for found in await detect_actions(self.models, recent, known):
+            action = found.candidate_action
+            known.append(action)
+            content = stored.case.content.model_copy(
+                update={"segments": recent, "candidate_action": action}
+            )
+            case = Case(id=await self.repo.next_custom_case_id(), content=content)
+            await self.repo.upsert_cases([case], source="custom")
+            self._emit(meeting, "detected", case_id=case.id, action=action)
+
+            evaluation_id = await self.runs.start(case.id, queue=True)
+            self._emit(
+                meeting,
+                "checking",
+                case_id=case.id,
+                action=action,
+                evaluation_id=str(evaluation_id),
+            )
+            watchers.append(asyncio.create_task(self._watch(meeting, evaluation_id, case, action)))
+
+        return watchers
+
+    async def _watch(
+        self, meeting: MeetingState, evaluation_id: uuid.UUID, case: Case, action: str
+    ) -> None:
+        """Wait for the run, then say whether someone needs to approve it."""
+        evaluation = await self._finished(evaluation_id)
+        base = {"evaluation_id": str(evaluation_id), "case_id": case.id, "action": action}
+
+        if evaluation is None or evaluation.status != "completed":
+            error = evaluation.error if evaluation and evaluation.error else "The check timed out."
+            self._emit(meeting, "run_failed", message=error, **base)
+        elif evaluation.review_status == "pending":
+            self._emit(
+                meeting,
+                "prompt",
+                label=evaluation.label,
+                summary=evaluation.proposed_action.summary if evaluation.proposed_action else "",
+                proposers=list(evaluation.proposers),
+                voice_ok=can_use_voice(evaluation),
+                **base,
+            )
+        else:
+            self._emit(meeting, "settled", label=evaluation.label, **base)
+
+    async def _finished(self, evaluation_id: uuid.UUID) -> EvaluationRecord | None:
+        async with asyncio.timeout(self.run_timeout_seconds):
+            while True:
+                evaluation = await self.repo.get_evaluation(evaluation_id)
+
+                if evaluation is not None and evaluation.status != "running":
+                    return evaluation
+
+                await asyncio.sleep(self.poll_seconds)

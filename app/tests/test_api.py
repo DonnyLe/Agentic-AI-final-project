@@ -18,6 +18,7 @@ from kangaroo.api.services import Services
 from kangaroo.app import create_app
 from kangaroo.config import Role, Settings
 from kangaroo.db.memory import InMemoryRepository
+from kangaroo.live.meetings import MeetingService
 from kangaroo.models.agent_io import AdjudicatorOutput, IntakeResult, SupervisorDecision
 from kangaroo.policy import load_policy
 from kangaroo.review import ReviewService
@@ -69,7 +70,13 @@ async def make_services(models: ScriptedModels, max_concurrent: int = 2) -> Serv
     graph = build_graph(models, POLICY, index)
     runs = RunService(repo, graph, POLICY, models.model_names(), max_concurrent, index)
 
-    return Services(repo=repo, runs=runs, policy=POLICY, reviews=ReviewService(repo, POLICY))
+    return Services(
+        repo=repo,
+        runs=runs,
+        policy=POLICY,
+        reviews=ReviewService(repo, POLICY),
+        meetings=MeetingService(repo, runs, models),
+    )
 
 
 def settings(token: str = "") -> Settings:

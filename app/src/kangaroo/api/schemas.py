@@ -84,3 +84,13 @@ class VoiceDecisionResult(BaseModel):
     recorded: bool
     decision: ReviewChoice
     message: str
+
+
+class StartMeeting(BaseModel):
+    # A stored case whose transcript is replayed as a live meeting.
+    case_id: str
+    delay_seconds: float = Field(default=2.0, ge=0, le=30)
+
+
+class MeetingStarted(BaseModel):
+    meeting_id: str
