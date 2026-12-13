@@ -59,3 +59,28 @@ class PolicyView(BaseModel):
     version: str
     rules: list[Rule]
     markdown: str
+
+
+class VoiceSessionRequest(BaseModel):
+    evaluation_id: uuid.UUID
+    approver: str = Field(min_length=1, max_length=128)
+
+
+class VoiceSession(BaseModel):
+    signed_url: str
+    # Start the ElevenLabs conversation with these as its dynamic variables.
+    dynamic_variables: dict[str, str]
+
+
+class VoiceDecision(BaseModel):
+    """The webhook tool's body. The token, not the model, says which run this decides."""
+
+    session_token: str
+    decision: ReviewChoice
+    reason: str = Field(default="", max_length=2000)
+
+
+class VoiceDecisionResult(BaseModel):
+    recorded: bool
+    decision: ReviewChoice
+    message: str

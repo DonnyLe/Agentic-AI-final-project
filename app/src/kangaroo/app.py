@@ -17,13 +17,14 @@ from kangaroo.ai.embeddings import CloudflareEmbedder
 from kangaroo.ai.llm import OpenAICompatibleModels
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.api.middlewares.auth import require_token
-from kangaroo.api.routes import cases, policy, runs
+from kangaroo.api.routes import cases, policy, runs, voice
 from kangaroo.api.schemas import Health
 from kangaroo.api.services import Services
 from kangaroo.config import REPO_DIR, Settings, get_settings, setup_logging
 from kangaroo.db.postgres import PostgresRepository, make_engine
 from kangaroo.policy import load_policy
 from kangaroo.review import ReviewService
+from kangaroo.voice import VoiceConfig
 
 FRONTEND_DIST = REPO_DIR / "frontend" / "dist"
 
@@ -85,6 +86,7 @@ def create_app(
         title="Kangaroo", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None
     )
     app.state.access_token = settings.kangaroo_access_token.get_secret_value()
+    app.state.voice = VoiceConfig.from_settings(settings)
 
     @app.get("/docs", include_in_schema=False)
     async def docs() -> HTMLResponse:
@@ -101,8 +103,11 @@ def create_app(
 
     protected = [Depends(require_token)]
 
-    for module in (cases, runs, policy):
+    for module in (cases, runs, policy, voice):
         app.include_router(module.router, prefix="/api", dependencies=protected)
+
+    # ElevenLabs calls this one, and can't send the access token (it has its own secret).
+    app.include_router(voice.webhook, prefix="/api")
 
     _mount_frontend(app, frontend_dist)
 
