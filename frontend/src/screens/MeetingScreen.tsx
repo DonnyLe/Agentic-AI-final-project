@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 import {
   api,
@@ -16,6 +16,7 @@ import {
   rememberReviewer,
   ReviewForm,
 } from "@/components/Review.tsx";
+import { useMic } from "@/components/Mic.tsx";
 import { Notice, TopBar } from "@/components/Shell.tsx";
 import { useVoiceApproval } from "@/components/Voice.tsx";
 
@@ -109,10 +110,20 @@ function segmentsOf(events: MeetingEvent[]): Segment[] {
 const INPUT =
   "min-w-0 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] outline-none focus:border-ink-3";
 
+/** Told when an approver is on a spoken call, so the meeting mic can pause meanwhile. */
+const CallContext = createContext<(active: boolean) => void>(() => undefined);
+
 function VoiceControls({ evaluationId, onEnded }: { evaluationId: string; onEnded: () => void }) {
   const [name, setName] = useState(readReviewer);
   const voice = useVoiceApproval(evaluationId, onEnded);
   const calling = voice.state !== "idle";
+  const setInCall = useContext(CallContext);
+
+  useEffect(() => {
+    setInCall(calling);
+
+    return () => setInCall(false);
+  }, [calling, setInCall]);
 
   const talk = () => {
     rememberReviewer(name.trim());
@@ -252,7 +263,14 @@ function Transcript({ segments }: { segments: Segment[] }) {
   );
 }
 
-function Setup({ cases, onStart }: { cases: CaseSummary[]; onStart: (meetingId: string) => void }) {
+function Setup({
+  cases,
+  onStart,
+}: {
+  cases: CaseSummary[];
+  onStart: (meetingId: string, live: boolean) => void;
+}) {
+  const [live, setLive] = useState(true);
   const [caseId, setCaseId] = useState("");
   const [seconds, setSeconds] = useState<number>(SPEEDS[0].seconds);
   const [error, setError] = useState("");
@@ -263,8 +281,11 @@ function Setup({ cases, onStart }: { cases: CaseSummary[]; onStart: (meetingId: 
     setError("");
 
     try {
-      const started = await api.startMeeting(caseId, seconds);
-      onStart(started.meeting_id);
+      const started = live
+        ? await api.startLiveMeeting(caseId)
+        : await api.startMeeting(caseId, seconds);
+
+      onStart(started.meeting_id, live);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "Couldn't start the meeting.");
     } finally {
@@ -274,35 +295,57 @@ function Setup({ cases, onStart }: { cases: CaseSummary[]; onStart: (meetingId: 
 
   return (
     <div className="mx-auto w-full max-w-xl p-6">
-      <h1 className="text-lg font-medium">Replay a meeting</h1>
+      <h1 className="text-lg font-medium">{live ? "Start a live meeting" : "Replay a meeting"}</h1>
       <p className="mt-1 text-[13px] text-ink-2">
-        Kangaroo listens to the transcript line by line, catches actions people propose, checks them
-        against policy and asks the right person to approve. Pick a recorded meeting to replay.
+        {live
+          ? "Kangaroo listens through your microphone, catches actions people propose, checks them against policy and asks the right person to approve."
+          : "Kangaroo reads a recorded transcript line by line, then does the same: catch actions, check policy, ask for approval."}
       </p>
-      <div className="mt-5 space-y-3">
-        <select
-          value={caseId}
-          onChange={(event) => setCaseId(event.target.value)}
-          className={`${INPUT} w-full`}
-        >
-          <option value="">Choose a meeting…</option>
-          {cases.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.id} · {item.meeting_type} · {item.candidate_action.slice(0, 60)}
-            </option>
-          ))}
-        </select>
-        <select
-          value={seconds}
-          onChange={(event) => setSeconds(Number(event.target.value))}
-          className={`${INPUT} w-full`}
-        >
-          {SPEEDS.map((speed) => (
-            <option key={speed.seconds} value={speed.seconds}>
-              {speed.label}
-            </option>
-          ))}
-        </select>
+      <div className="mt-4 flex gap-1.5">
+        {[true, false].map((option) => (
+          <button
+            key={String(option)}
+            type="button"
+            onClick={() => setLive(option)}
+            className={`rounded-full border px-3 py-1 text-xs ${
+              option === live
+                ? "border-ink bg-ink text-cream"
+                : "border-line bg-white text-ink-2 hover:border-ink-3"
+            }`}
+          >
+            {option ? "Live (microphone)" : "Replay a recording"}
+          </button>
+        ))}
+      </div>
+      <div className="mt-4 space-y-3">
+        <label className="block text-xs text-ink-3">
+          {live ? "Use the roster and tickets from" : "Meeting to replay"}
+          <select
+            value={caseId}
+            onChange={(event) => setCaseId(event.target.value)}
+            className={`${INPUT} mt-1 w-full`}
+          >
+            <option value="">Choose a meeting…</option>
+            {cases.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id} · {item.meeting_type} · {item.candidate_action.slice(0, 60)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!live && (
+          <select
+            value={seconds}
+            onChange={(event) => setSeconds(Number(event.target.value))}
+            className={`${INPUT} w-full`}
+          >
+            {SPEEDS.map((speed) => (
+              <option key={speed.seconds} value={speed.seconds}>
+                {speed.label}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           type="button"
           onClick={() => void begin()}
@@ -317,6 +360,90 @@ function Setup({ cases, onStart }: { cases: CaseSummary[]; onStart: (meetingId: 
   );
 }
 
+/** The microphone strip of a live meeting: who is talking, and the line being heard. */
+function LiveBar({
+  meetingId,
+  ended,
+  paused,
+}: {
+  meetingId: string;
+  ended: boolean;
+  paused: boolean;
+}) {
+  const [speaker, setSpeaker] = useState(readReviewer);
+  const [error, setError] = useState("");
+  const name = speaker.trim();
+
+  const mic = useMic((text) => {
+    api.sendSegment(meetingId, name, text).catch((reason: Error) => setError(reason.message));
+  }, paused || ended);
+
+  return (
+    <div className="border-b border-line bg-white px-6 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={speaker}
+          onChange={(event) => setSpeaker(event.target.value)}
+          onBlur={() => rememberReviewer(name)}
+          placeholder="Who is speaking?"
+          className={`${INPUT} w-48`}
+        />
+        {mic.listening ? (
+          <button
+            type="button"
+            onClick={mic.stop}
+            className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink-2 hover:border-ink-3"
+          >
+            Mute
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={mic.start}
+            disabled={!mic.supported || !name || ended}
+            className="rounded-lg bg-ink px-3 py-1.5 text-sm font-medium text-cream hover:bg-ink-2 disabled:opacity-40"
+          >
+            Start listening
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            mic.stop();
+            api.endMeeting(meetingId).catch((reason: Error) => setError(reason.message));
+          }}
+          disabled={ended}
+          className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink-2 hover:border-bad/40 hover:text-bad disabled:opacity-40"
+        >
+          End meeting
+        </button>
+        <p className="min-w-0 flex-1 truncate text-xs text-ink-3">
+          {paused && mic.listening
+            ? "Paused during the approval call."
+            : mic.listening
+              ? mic.interim || "Listening…"
+              : ""}
+        </p>
+      </div>
+      <p className="mt-1.5 text-[11px] text-ink-3">
+        Lines are credited to the name above. Change it when someone else starts talking.
+      </p>
+      {!mic.supported && (
+        <div className="mt-2">
+          <Notice tone="error">
+            This browser has no speech recognition. Use Chrome, Edge or Safari.
+          </Notice>
+        </div>
+      )}
+      {(mic.error || error) && (
+        <div className="mt-2">
+          <Notice tone="error">{mic.error || error}</Notice>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MeetingScreen({
   cases,
   rules,
@@ -326,55 +453,69 @@ export function MeetingScreen({
   rules: Rule[];
   onDecided: () => void;
 }) {
-  const [meetingId, setMeetingId] = useState<string | null>(null);
+  const [meeting, setMeeting] = useState<{ id: string; live: boolean } | null>(null);
+  const [inCall, setInCall] = useState(false);
+  const meetingId = meeting?.id ?? null;
   const stream = useMeetingStream(meetingId);
   const failure = stream.events.find((event) => event.kind === "failed");
   const items = itemsOf(stream.events);
 
+  const leave = () => {
+    if (meeting?.live && !stream.ended) {
+      // A live meeting waits for its last line; leaving ends it so the server stops too.
+      api.endMeeting(meeting.id).catch(() => undefined);
+    }
+
+    setMeeting(null);
+  };
+
   return (
-    <>
+    <CallContext.Provider value={setInCall}>
       <TopBar crumbs={["Meeting room"]}>
-        {meetingId && (
+        {meeting && (
           <button
             type="button"
-            onClick={() => setMeetingId(null)}
+            onClick={leave}
             className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink-2 hover:border-ink-3"
           >
             {stream.ended ? "New meeting" : "Leave"}
           </button>
         )}
       </TopBar>
-      {meetingId === null ? (
+      {meeting === null ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <Setup cases={cases} onStart={setMeetingId} />
+          <Setup cases={cases} onStart={(id, live) => setMeeting({ id, live })} />
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line">
-          <section className="min-h-0 overflow-y-auto p-6">
-            <h2 className="mb-3 text-xs font-medium text-ink-3">
-              Transcript{stream.ended ? " (ended)" : ""}
-            </h2>
-            <Transcript segments={segmentsOf(stream.events)} />
-          </section>
-          <section className="min-h-0 overflow-y-auto bg-cream/50 p-6">
-            <h2 className="mb-3 text-xs font-medium text-ink-3">Kangaroo</h2>
-            {failure?.kind === "failed" && <Notice tone="error">{failure.data.message}</Notice>}
-            {noticesOf(stream.events).map((message) => (
-              <div key={message} className="mb-3">
-                <Notice>{message}</Notice>
-              </div>
-            ))}
-            {items.length === 0 && !failure && (
-              <p className="text-[13px] text-ink-3">Listening for actions…</p>
-            )}
-            <ul className="space-y-3">
-              {items.map((item) => (
-                <ItemCard key={item.caseId} item={item} rules={rules} onDecided={onDecided} />
+        <>
+          {meeting.live && <LiveBar meetingId={meeting.id} ended={stream.ended} paused={inCall} />}
+          <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line">
+            <section className="min-h-0 overflow-y-auto p-6">
+              <h2 className="mb-3 text-xs font-medium text-ink-3">
+                Transcript{stream.ended ? " (ended)" : ""}
+              </h2>
+              <Transcript segments={segmentsOf(stream.events)} />
+            </section>
+            <section className="min-h-0 overflow-y-auto bg-cream/50 p-6">
+              <h2 className="mb-3 text-xs font-medium text-ink-3">Kangaroo</h2>
+              {failure?.kind === "failed" && <Notice tone="error">{failure.data.message}</Notice>}
+              {noticesOf(stream.events).map((message) => (
+                <div key={message} className="mb-3">
+                  <Notice>{message}</Notice>
+                </div>
               ))}
-            </ul>
-          </section>
-        </div>
+              {items.length === 0 && !failure && (
+                <p className="text-[13px] text-ink-3">Listening for actions…</p>
+              )}
+              <ul className="space-y-3">
+                {items.map((item) => (
+                  <ItemCard key={item.caseId} item={item} rules={rules} onDecided={onDecided} />
+                ))}
+              </ul>
+            </section>
+          </div>
+        </>
       )}
-    </>
+    </CallContext.Provider>
   );
 }
