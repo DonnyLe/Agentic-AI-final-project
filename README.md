@@ -101,6 +101,19 @@ from the corpus. It skips rows already saved, so an interrupted run resumes;
 `--rerun-outages` retries runs that failed because of rate limits or provider errors.
 The scoring script is the only code that reads the labels.
 
+## Meeting room and voice approvals
+
+The **Meeting room** screen replays a recorded meeting line by line. Kangaroo detects actions
+people propose (`KANGAROO_MODEL_DETECTOR`), runs each through the usual graph, and asks the
+right person to approve with the same card as the review queue, or by voice.
+
+Voice runs an ElevenLabs agent in the approver's browser. Set `ELEVENLABS_API_KEY` (read access
+to ElevenAgents is enough), `ELEVENLABS_AGENT_ID` and `ELEVENLABS_WEBHOOK_SECRET`; without all
+three the voice button is off and the card still works. The agent's `submit_decision` webhook
+tool must POST to `<your public URL>/api/voice/decision` with the secret in `X-Voice-Secret`,
+and the agent needs the dynamic variables `approver_name`, `proposer`, `action`, `summary`
+and `session_token`, which `POST /api/voice/session` returns.
+
 ## Tests and checks
 
 ```bash
