@@ -224,6 +224,37 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data;
 }
 
+interface RunRef {
+  case_id: string;
+  action: string;
+  evaluation_id: string;
+}
+
+/** Mirrors MeetingEvent in app/src/kangaroo/live/meetings.py. */
+export type MeetingEvent =
+  | { seq: number; kind: "segment"; data: Segment }
+  | { seq: number; kind: "detected"; data: { case_id: string; action: string } }
+  | { seq: number; kind: "checking"; data: RunRef }
+  | {
+      seq: number;
+      kind: "prompt";
+      data: RunRef & {
+        label: string | null;
+        summary: string;
+        proposers: string[];
+        voice_ok: boolean;
+      };
+    }
+  | { seq: number; kind: "settled"; data: RunRef & { label: string | null } }
+  | { seq: number; kind: "run_failed"; data: RunRef & { message: string } }
+  | { seq: number; kind: "done"; data: { [key: string]: never } }
+  | { seq: number; kind: "failed"; data: { message: string } };
+
+export interface VoiceSession {
+  signed_url: string;
+  dynamic_variables: { [name: string]: string };
+}
+
 export const api = {
   cases: () => request<CaseSummary[]>("/api/cases"),
   getCase: (id: string) => request<StoredCase>(`/api/cases/${encodeURIComponent(id)}`),
@@ -243,6 +274,16 @@ export const api = {
       body: JSON.stringify(review),
     }),
   policy: () => request<PolicyView>("/api/policy"),
+  startMeeting: (caseId: string, delaySeconds: number) =>
+    request<{ meeting_id: string }>("/api/meetings", {
+      method: "POST",
+      body: JSON.stringify({ case_id: caseId, delay_seconds: delaySeconds }),
+    }),
+  voiceSession: (evaluationId: string, approver: string) =>
+    request<VoiceSession>("/api/voice/session", {
+      method: "POST",
+      body: JSON.stringify({ evaluation_id: evaluationId, approver }),
+    }),
 };
 
 export interface Loaded<T> {
@@ -331,4 +372,60 @@ export function useRunStream(evaluationId: string | null): RunStream {
   }, [evaluationId]);
 
   return { trace, finished };
+}
+
+export interface MeetingStream {
+  events: MeetingEvent[];
+  /** True once the server has sent `done` or `failed`. */
+  ended: boolean;
+}
+
+const MEETING_EVENTS: MeetingEvent["kind"][] = [
+  "segment",
+  "detected",
+  "checking",
+  "prompt",
+  "settled",
+  "run_failed",
+  "done",
+  "failed",
+];
+
+/** Follows a meeting over SSE. A finished meeting replays its events, then ends. */
+export function useMeetingStream(meetingId: string | null): MeetingStream {
+  const [events, setEvents] = useState<MeetingEvent[]>([]);
+  const [ended, setEnded] = useState(false);
+
+  useEffect(() => {
+    setEvents([]);
+    setEnded(false);
+
+    if (!meetingId) {
+      return;
+    }
+
+    const token = readToken();
+    const query = token ? `?access_token=${encodeURIComponent(token)}` : "";
+    const source = new EventSource(`/api/meetings/${meetingId}/events${query}`);
+
+    for (const kind of MEETING_EVENTS) {
+      source.addEventListener(kind, (message) => {
+        const event: MeetingEvent = JSON.parse(message.data);
+
+        // The browser reconnects with Last-Event-ID, but guard against repeats anyway.
+        setEvents((current) =>
+          current.some((e) => e.seq === event.seq) ? current : [...current, event],
+        );
+
+        if (kind === "done" || kind === "failed") {
+          setEnded(true);
+          source.close();
+        }
+      });
+    }
+
+    return () => source.close();
+  }, [meetingId]);
+
+  return { events, ended };
 }

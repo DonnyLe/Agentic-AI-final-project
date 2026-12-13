@@ -232,7 +232,7 @@ export function ReviewHistory({
   );
 }
 
-function readReviewer(): string {
+export function readReviewer(): string {
   try {
     return window.localStorage.getItem(REVIEWER_KEY) ?? "";
   } catch {
@@ -240,7 +240,7 @@ function readReviewer(): string {
   }
 }
 
-function rememberReviewer(name: string) {
+export function rememberReviewer(name: string) {
   try {
     window.localStorage.setItem(REVIEWER_KEY, name);
   } catch {

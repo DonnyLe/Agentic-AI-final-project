@@ -68,6 +68,7 @@ export function Sidebar(props: SidebarProps) {
       matches: ["runs", "run"],
       count: props.pendingCount,
     },
+    { label: "Meeting room", target: { screen: "meeting" }, matches: ["meeting"] },
     { label: "Policy", target: { screen: "policy" }, matches: ["policy"] },
   ];
 
