@@ -17,11 +17,12 @@ from kangaroo.ai.embeddings import CloudflareEmbedder
 from kangaroo.ai.llm import OpenAICompatibleModels
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.api.middlewares.auth import require_token
-from kangaroo.api.routes import cases, policy, runs, voice
+from kangaroo.api.routes import cases, meetings, policy, runs, voice
 from kangaroo.api.schemas import Health
 from kangaroo.api.services import Services
 from kangaroo.config import REPO_DIR, Settings, get_settings, setup_logging
 from kangaroo.db.postgres import PostgresRepository, make_engine
+from kangaroo.live.meetings import MeetingService
 from kangaroo.policy import load_policy
 from kangaroo.review import ReviewService
 from kangaroo.voice import VoiceConfig
@@ -55,6 +56,7 @@ def production_services(settings: Settings) -> Services:
         runs=run_service,
         policy=loaded_policy,
         reviews=ReviewService(repo, loaded_policy),
+        meetings=MeetingService(repo, run_service, models),
     )
 
 
@@ -78,6 +80,7 @@ def create_app(
         )
         yield
         logger.info("shutting down, waiting for runs in progress")
+        await app.state.services.meetings.shutdown()
         await app.state.services.runs.wait_all()
         await app.state.services.repo.close()
 
@@ -103,7 +106,7 @@ def create_app(
 
     protected = [Depends(require_token)]
 
-    for module in (cases, runs, policy, voice):
+    for module in (cases, runs, policy, voice, meetings):
         app.include_router(module.router, prefix="/api", dependencies=protected)
 
     # ElevenLabs calls this one, and can't send the access token (it has its own secret).

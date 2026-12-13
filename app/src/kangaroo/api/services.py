@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 
 from kangaroo.ai.agents.runner import RunService
 from kangaroo.db.repository import Repository
+from kangaroo.live.meetings import MeetingService
 from kangaroo.policy import Policy
 from kangaroo.review import ReviewService
 
@@ -17,6 +18,7 @@ class Services:
     runs: RunService
     policy: Policy
     reviews: ReviewService
+    meetings: MeetingService
 
 
 def get_services(request: Request) -> Services:
