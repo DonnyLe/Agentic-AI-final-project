@@ -24,3 +24,41 @@ class ReplaySource:
                 await asyncio.sleep(self.delay_seconds)
 
             yield segment
+
+
+def _speaker_id(speaker: str) -> str:
+    slug = "-".join("".join(c if c.isalnum() else " " for c in speaker.lower()).split())
+
+    return slug or "speaker"
+
+
+class QueueSource:
+    """Lines pushed in as people speak (from a browser microphone, or later a Zoom bot).
+
+    The meeting ends when `close` is called, after the lines already pushed are heard.
+    """
+
+    def __init__(self) -> None:
+        self._queue: asyncio.Queue[Segment | None] = asyncio.Queue()
+        self._count = 0
+        self.closed = False
+
+    def add(self, speaker: str, text: str) -> Segment:
+        self._count += 1
+        segment = Segment(
+            segment_id=f"s{self._count}",
+            speaker_id=_speaker_id(speaker),
+            speaker=speaker,
+            text=text,
+        )
+        self._queue.put_nowait(segment)
+
+        return segment
+
+    def close(self) -> None:
+        self.closed = True
+        self._queue.put_nowait(None)
+
+    async def segments(self) -> AsyncIterator[Segment]:
+        while (segment := await self._queue.get()) is not None:
+            yield segment

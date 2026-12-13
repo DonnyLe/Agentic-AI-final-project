@@ -1,8 +1,9 @@
 """Request and response bodies for the HTTP API."""
 
 import uuid
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from kangaroo.db.records import (
     ActionRecord,
@@ -94,3 +95,13 @@ class StartMeeting(BaseModel):
 
 class MeetingStarted(BaseModel):
     meeting_id: str
+
+
+class StartLiveMeeting(BaseModel):
+    # A stored case whose roster and tickets stand in for the team's systems.
+    evidence_case_id: str
+
+
+class NewSegment(BaseModel):
+    speaker: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
