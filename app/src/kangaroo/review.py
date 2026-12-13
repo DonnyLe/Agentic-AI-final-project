@@ -39,7 +39,7 @@ def outcome_problems(outcome: str, policy: Policy) -> list[str]:
     ]
 
 
-def _same_person(a: str, b: str) -> bool:
+def same_person(a: str, b: str) -> bool:
     return " ".join(a.lower().split()) == " ".join(b.lower().split())
 
 
@@ -94,7 +94,7 @@ class ReviewService:
         if evaluation.verdict == Verdict.NEEDS_REVIEW:
             raise ReviewError("The agents didn't settle this case. Choose the outcome instead.")
 
-        if any(_same_person(reviewer, p) for p in evaluation.proposers):
+        if any(same_person(reviewer, p) for p in evaluation.proposers):
             raise ReviewError(f"{reviewer} proposed this action and can't approve it.")
 
         await self._claim(evaluation_id, "approved")
