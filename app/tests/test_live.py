@@ -164,17 +164,138 @@ async def test_nothing_detected_means_no_runs(tmp_path: Path) -> None:
         assert (await client.get("/api/evaluations")).json() == []
 
 
-async def test_a_detector_failure_ends_the_meeting_as_failed(tmp_path: Path) -> None:
+async def test_a_detector_failure_is_a_notice_not_the_end(tmp_path: Path) -> None:
     models = script("T2", ["R2.3"], proposer="Maya Chen")
-    models.models[Role.DETECTOR] = ScriptedChatModel(script=[])  # runs dry on the first call
+    models.models[Role.DETECTOR] = ScriptedChatModel(script=[])  # runs dry on every call
     app = create_app(await make_services(models), settings(), frontend_dist=tmp_path)
 
     async for client in open_client(app):
         started = await client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 0})
         meeting = await wait_for_meeting(client, started.json()["meeting_id"])
+        kinds = [e["kind"] for e in meeting["events"]]
 
-        assert meeting["status"] == "failed"
-        assert meeting["events"][-1]["kind"] == "failed"
+        assert meeting["status"] == "done"
+        assert kinds.count("segment") == len(K109.content.segments)
+        assert "notice" in kinds
+        assert kinds[-1] == "done"
+
+
+async def test_a_slow_run_fails_its_prompt_not_the_meeting(tmp_path: Path) -> None:
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=2)
+    with_detector(models, [], default=DETECTED)
+    services = await make_services(models)
+    services.meetings.run_timeout_seconds = 0
+    app = create_app(services, settings(), frontend_dist=tmp_path)
+
+    async for client in open_client(app):
+        started = await client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 0})
+        meeting = await wait_for_meeting(client, started.json()["meeting_id"])
+        failed = [e for e in meeting["events"] if e["kind"] == "run_failed"]
+
+        assert meeting["status"] == "done"
+        assert len(failed) == 1
+        assert "timed out" in failed[0]["data"]["message"]
+
+
+async def test_a_failed_second_start_keeps_the_first_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = "Create a calendar hold for the review"
+    both = structured(
+        DetectorOutput(
+            actions=[
+                DetectedAction(candidate_action=TICKET),
+                DetectedAction(candidate_action=other),
+            ]
+        )
+    )
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=2)
+    with_detector(models, [], default=both)
+    services = await make_services(models)
+    real_start = services.runs.start
+    calls = 0
+
+    async def flaky_start(case_id: str, queue: bool = False):
+        nonlocal calls
+        calls += 1
+
+        if calls == 2:
+            raise RuntimeError("queue is down")
+
+        return await real_start(case_id, queue=queue)
+
+    monkeypatch.setattr(services.runs, "start", flaky_start)
+    app = create_app(services, settings(), frontend_dist=tmp_path)
+
+    async for client in open_client(app):
+        started = await client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 0})
+        meeting = await wait_for_meeting(client, started.json()["meeting_id"])
+        kinds = [e["kind"] for e in meeting["events"]]
+
+        assert meeting["status"] == "done"
+        assert "notice" in kinds
+        assert kinds.count("prompt") == 1  # the first action's prompt still arrives
+        assert kinds.index("prompt") < kinds.index("done")
+
+
+async def test_concurrent_meetings_get_their_own_cases(tmp_path: Path) -> None:
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=4)
+    with_detector(models, [], default=DETECTED)
+    services = await make_services(models)
+    real_upsert = services.repo.upsert_cases
+
+    async def slow_upsert(cases, source):
+        await asyncio.sleep(0.01)  # a real database yields here, letting the other meeting in
+
+        return await real_upsert(cases, source)
+
+    services.repo.upsert_cases = slow_upsert
+    app = create_app(services, settings(), frontend_dist=tmp_path)
+
+    async for client in open_client(app):
+        first = await client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 0})
+        second = await client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 0})
+
+        for started in (first, second):
+            await wait_for_meeting(client, started.json()["meeting_id"])
+
+        custom = [c for c in (await client.get("/api/cases")).json() if c["source"] == "custom"]
+
+        assert len(custom) == 2
+
+
+async def test_shutdown_stops_the_run_watchers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=2)
+    with_detector(models, [], default=DETECTED)
+    services = await make_services(models)
+    real_get = services.repo.get_evaluation
+
+    async def always_running(evaluation_id):
+        evaluation = await real_get(evaluation_id)
+
+        return evaluation.model_copy(update={"status": "running"}) if evaluation else None
+
+    monkeypatch.setattr(services.repo, "get_evaluation", always_running)
+    services.meetings.poll_seconds = 0.01
+    app = create_app(services, settings(), frontend_dist=tmp_path)
+
+    async for client in open_client(app):
+        await client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 0})
+
+        for _ in range(100):
+            if any("MeetingService._watch" in repr(t) for t in asyncio.all_tasks()):
+                break
+
+            await asyncio.sleep(0.01)
+
+        await services.meetings.shutdown()
+        await asyncio.sleep(0)
+
+        assert not [
+            t for t in asyncio.all_tasks() if "MeetingService._watch" in repr(t) and not t.done()
+        ]
 
 
 async def test_meeting_events_stream_in_order_then_end(live_client: httpx.AsyncClient) -> None:

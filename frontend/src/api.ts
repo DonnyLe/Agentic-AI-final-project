@@ -247,6 +247,7 @@ export type MeetingEvent =
     }
   | { seq: number; kind: "settled"; data: RunRef & { label: string | null } }
   | { seq: number; kind: "run_failed"; data: RunRef & { message: string } }
+  | { seq: number; kind: "notice"; data: { message: string } }
   | { seq: number; kind: "done"; data: { [key: string]: never } }
   | { seq: number; kind: "failed"; data: { message: string } };
 
@@ -387,6 +388,7 @@ const MEETING_EVENTS: MeetingEvent["kind"][] = [
   "prompt",
   "settled",
   "run_failed",
+  "notice",
   "done",
   "failed",
 ];
