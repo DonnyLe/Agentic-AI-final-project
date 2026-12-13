@@ -280,6 +280,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ case_id: caseId, delay_seconds: delaySeconds }),
     }),
+  startLiveMeeting: (evidenceCaseId: string) =>
+    request<{ meeting_id: string }>("/api/meetings/live", {
+      method: "POST",
+      body: JSON.stringify({ evidence_case_id: evidenceCaseId }),
+    }),
+  sendSegment: (meetingId: string, speaker: string, text: string) =>
+    request<Segment>(`/api/meetings/${meetingId}/segments`, {
+      method: "POST",
+      body: JSON.stringify({ speaker, text }),
+    }),
+  endMeeting: (meetingId: string) =>
+    request<{ ok: boolean }>(`/api/meetings/${meetingId}/end`, { method: "POST" }),
   voiceSession: (evaluationId: string, approver: string) =>
     request<VoiceSession>("/api/voice/session", {
       method: "POST",
