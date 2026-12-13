@@ -136,3 +136,17 @@ class ReviewService:
         await self.repo.review_precedent(evaluation_id, "corrected", label, label.split()[1:], note)
 
         return review
+
+    async def decline(self, evaluation_id: uuid.UUID, reviewer: str, note: str) -> ReviewRecord:
+        """Don't run the proposed action, without saying what the right outcome was.
+
+        Unlike `reject`, nothing is saved as a human correction: the reviewer only declined.
+        """
+        await self._pending(evaluation_id)
+
+        if not note.strip():
+            raise ReviewError("Give a reason for declining.")
+
+        await self._claim(evaluation_id, "rejected")
+
+        return await self.repo.add_review(evaluation_id, "reject", reviewer, note)

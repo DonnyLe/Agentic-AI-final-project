@@ -1,6 +1,11 @@
 """Voice approvals: signed session tokens, the session endpoint and the webhook tool."""
 
 import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import time
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -55,6 +60,22 @@ def test_token_expires() -> None:
 
     with pytest.raises(VoiceTokenError, match="expired"):
         tokens.verify(token)
+
+
+def test_non_ascii_signature_is_just_invalid() -> None:
+    with pytest.raises(VoiceTokenError):
+        VoiceTokens(SECRET).verify("abc.é")
+
+
+def test_tokens_are_not_signed_with_the_raw_webhook_secret() -> None:
+    """The browser holds a token, so the header secret must not be the signing key."""
+    evaluation_id = uuid.uuid4()
+    claims = json.dumps({"e": str(evaluation_id), "a": "Priya Nair", "x": int(time.time()) + 60})
+    payload = base64.urlsafe_b64encode(claims.encode()).decode()
+    forged = f"{payload}.{hmac.new(SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()}"
+
+    with pytest.raises(VoiceTokenError):
+        VoiceTokens(SECRET).verify(forged)
 
 
 def test_token_needs_a_secret() -> None:
@@ -198,14 +219,16 @@ async def test_spoken_rejection_keeps_the_reason_and_runs_nothing(
         headers={"X-Voice-Secret": SECRET},
     )
     after = (await voice_client.get(f"/api/runs/{detail['evaluation']['id']}")).json()
+    precedents = (await voice_client.get("/api/precedents")).json()
 
     assert response.status_code == 200
     assert response.json()["message"] == "Rejected."
     assert after["evaluation"]["review_status"] == "rejected"
     assert after["actions"] == []
     assert after["reviews"][0]["note"] == "the owner is unclear"
-    # A spoken rejection keeps the agents' own classification; only the action is declined.
-    assert after["reviews"][0]["outcome"] == after["evaluation"]["label"]
+    # Declining by voice records no outcome, so it can't pass for a human correction.
+    assert after["reviews"][0]["outcome"] is None
+    assert [p["source"] for p in precedents] == ["agent"]
 
 
 async def test_spoken_rejection_needs_a_reason(voice_client: httpx.AsyncClient) -> None:
@@ -234,6 +257,18 @@ async def test_decision_needs_the_webhook_secret(
 
     assert response.status_code == 401
     assert after["evaluation"]["review_status"] == "pending"
+
+
+async def test_a_non_ascii_secret_is_refused_not_a_500(voice_client: httpx.AsyncClient) -> None:
+    detail = await start_and_wait(voice_client, "K-109")
+
+    response = await voice_client.post(
+        "/api/voice/decision",
+        json=decision_body(token_for(detail)),
+        headers=[(b"x-voice-secret", "é".encode("latin-1"))],
+    )
+
+    assert response.status_code == 401
 
 
 async def test_decision_refuses_bad_and_expired_tokens(voice_client: httpx.AsyncClient) -> None:

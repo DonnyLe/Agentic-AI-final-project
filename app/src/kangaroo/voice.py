@@ -36,7 +36,9 @@ class VoiceTokens:
         if not secret:
             raise ValueError("A voice token secret is required.")
 
-        self._key = secret.encode()
+        # The browser holds tokens, and the webhook secret also goes in a header, so tokens are
+        # signed with a key derived from it, not with the secret itself.
+        self._key = hmac.new(secret.encode(), b"kangaroo-voice-token", hashlib.sha256).digest()
 
     def _sign(self, payload: str) -> str:
         return hmac.new(self._key, payload.encode(), hashlib.sha256).hexdigest()
@@ -50,7 +52,9 @@ class VoiceTokens:
     def verify(self, token: str) -> tuple[uuid.UUID, str]:
         payload, _, signature = token.partition(".")
 
-        if not payload or not hmac.compare_digest(signature, self._sign(payload)):
+        expected = self._sign(payload).encode()
+
+        if not payload or not hmac.compare_digest(signature.encode(), expected):
             raise VoiceTokenError("Invalid session token.")
 
         try:
@@ -91,7 +95,10 @@ class VoiceConfig:
         return VoiceTokens(self.webhook_secret)
 
     def webhook_secret_matches(self, given: str | None) -> bool:
-        return given is not None and hmac.compare_digest(given, self.webhook_secret)
+        # Bytes, because compare_digest raises on non-ASCII text.
+        return given is not None and hmac.compare_digest(
+            given.encode(), self.webhook_secret.encode()
+        )
 
 
 async def signed_url(config: VoiceConfig) -> str:

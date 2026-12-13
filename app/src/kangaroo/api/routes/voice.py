@@ -96,9 +96,7 @@ async def submit_decision(
         if body.decision == "approve":
             await svc.reviews.approve(evaluation_id, approver, note="Approved by voice.")
         else:
-            evaluation = await svc.repo.get_evaluation(evaluation_id)
-            outcome = evaluation.label if evaluation and evaluation.label else "none"
-            await svc.reviews.reject(evaluation_id, approver, body.reason, outcome)
+            await svc.reviews.decline(evaluation_id, approver, body.reason)
     except ReviewError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
 

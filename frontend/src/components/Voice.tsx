@@ -25,6 +25,7 @@ export function useVoiceApproval(evaluationId: string, onEnded: () => void): Voi
   const conversation = useRef<VoiceConversation | null>(null);
   const ended = useRef(onEnded);
   ended.current = onEnded;
+  const unmounted = useRef(false);
 
   const start = useCallback(
     async (approver: string) => {
@@ -35,7 +36,8 @@ export function useVoiceApproval(evaluationId: string, onEnded: () => void): Voi
         const session = await api.voiceSession(evaluationId, approver);
         // Loaded on demand: the voice SDK is most of the bundle and only approvers use it.
         const { Conversation } = await import("@elevenlabs/client");
-        conversation.current = await Conversation.startSession({
+
+        const started = await Conversation.startSession({
           signedUrl: session.signed_url,
           dynamicVariables: session.dynamic_variables,
           textOnly: false,
@@ -43,6 +45,10 @@ export function useVoiceApproval(evaluationId: string, onEnded: () => void): Voi
           onModeChange: ({ mode }) => setSpeaking(mode === "speaking"),
           onError: (message) => setError(message),
           onDisconnect: () => {
+            if (unmounted.current) {
+              return;
+            }
+
             conversation.current = null;
             setState("idle");
             setSpeaking(false);
@@ -50,6 +56,15 @@ export function useVoiceApproval(evaluationId: string, onEnded: () => void): Voi
             ended.current();
           },
         });
+
+        // The card can go away while the call connects; don't leave the microphone open.
+        if (unmounted.current) {
+          await started.endSession();
+
+          return;
+        }
+
+        conversation.current = started;
       } catch (reason) {
         setState("idle");
         setError(
@@ -67,7 +82,14 @@ export function useVoiceApproval(evaluationId: string, onEnded: () => void): Voi
   }, []);
 
   // Hang up if the card goes away mid-call.
-  useEffect(() => () => void conversation.current?.endSession(), []);
+  useEffect(() => {
+    unmounted.current = false;
+
+    return () => {
+      unmounted.current = true;
+      void conversation.current?.endSession();
+    };
+  }, []);
 
   return { state, speaking, error, start, stop };
 }

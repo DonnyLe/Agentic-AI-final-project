@@ -53,7 +53,12 @@ export function itemsOf(events: MeetingEvent[]): Item[] {
   const items = new Map<string, Item>();
 
   for (const event of events) {
-    if (event.kind === "segment" || event.kind === "done" || event.kind === "failed") {
+    if (
+      event.kind === "segment" ||
+      event.kind === "done" ||
+      event.kind === "failed" ||
+      event.kind === "notice"
+    ) {
       continue;
     }
 
@@ -93,6 +98,10 @@ export function itemsOf(events: MeetingEvent[]): Item[] {
   return [...items.values()];
 }
 
+function noticesOf(events: MeetingEvent[]): string[] {
+  return events.flatMap((event) => (event.kind === "notice" ? [event.data.message] : []));
+}
+
 function segmentsOf(events: MeetingEvent[]): Segment[] {
   return events.flatMap((event) => (event.kind === "segment" ? [event.data] : []));
 }
@@ -121,7 +130,7 @@ function VoiceControls({ evaluationId, onEnded }: { evaluationId: string; onEnde
           disabled={calling}
           className={`${INPUT} flex-1`}
         />
-        {calling ? (
+        {voice.state === "live" ? (
           <button
             type="button"
             onClick={() => void voice.stop()}
@@ -133,14 +142,13 @@ function VoiceControls({ evaluationId, onEnded }: { evaluationId: string; onEnde
           <button
             type="button"
             onClick={talk}
-            disabled={!name.trim()}
+            disabled={!name.trim() || calling}
             className="rounded-lg bg-ink px-3 py-1.5 text-sm font-medium text-cream hover:bg-ink-2 disabled:opacity-40"
           >
-            Talk to Kangaroo
+            {calling ? "Connecting…" : "Talk to Kangaroo"}
           </button>
         )}
       </div>
-      {voice.state === "connecting" && <p className="mt-2 text-xs text-ink-3">Connecting…</p>}
       {voice.state === "live" && (
         <p className="mt-2 text-xs text-ink-3">
           {voice.speaking ? "Kangaroo is speaking…" : "Listening. Say approve or reject."}
@@ -351,6 +359,11 @@ export function MeetingScreen({
           <section className="min-h-0 overflow-y-auto bg-cream/50 p-6">
             <h2 className="mb-3 text-xs font-medium text-ink-3">Kangaroo</h2>
             {failure?.kind === "failed" && <Notice tone="error">{failure.data.message}</Notice>}
+            {noticesOf(stream.events).map((message) => (
+              <div key={message} className="mb-3">
+                <Notice>{message}</Notice>
+              </div>
+            ))}
             {items.length === 0 && !failure && (
               <p className="text-[13px] text-ink-3">Listening for actions…</p>
             )}

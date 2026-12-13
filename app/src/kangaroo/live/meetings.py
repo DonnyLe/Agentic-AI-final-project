@@ -28,7 +28,7 @@ MAX_MEETINGS = 50
 
 type MeetingStatus = Literal["running", "done", "failed"]
 type EventKind = Literal[
-    "segment", "detected", "checking", "prompt", "settled", "run_failed", "done", "failed"
+    "segment", "detected", "checking", "prompt", "settled", "run_failed", "notice", "done", "failed"
 ]
 
 
@@ -65,6 +65,8 @@ class MeetingService:
         self.run_timeout_seconds = run_timeout_seconds
         self._meetings: dict[str, MeetingState] = {}
         self._tasks: set[asyncio.Task[None]] = set()
+        # Picking a case ID and saving the case must not interleave between meetings.
+        self._case_lock = asyncio.Lock()
 
     async def start_replay(self, source_case_id: str, delay_seconds: float = 2.0) -> str:
         """Replay a stored case's transcript as a live meeting. Its evidence stands in for
@@ -126,24 +128,42 @@ class MeetingService:
 
                 if since_detection >= self.detect_every:
                     since_detection = 0
-                    watchers += await self._detect(meeting, stored, heard, known)
+                    await self._detect_safely(meeting, stored, heard, known, watchers)
 
             if since_detection:
-                watchers += await self._detect(meeting, stored, heard, known)
+                await self._detect_safely(meeting, stored, heard, known, watchers)
 
             await asyncio.gather(*watchers)
             meeting.status = "done"
             self._emit(meeting, "done")
         except asyncio.CancelledError:
+            self._cancel(watchers)
             raise
         except Exception as error:
             logger.exception("meeting %s failed", meeting.id)
-
-            for watcher in watchers:
-                watcher.cancel()
-
+            self._cancel(watchers)
             meeting.status = "failed"
             self._emit(meeting, "failed", message=f"{type(error).__name__}: {error}")
+
+    @staticmethod
+    def _cancel(watchers: list[asyncio.Task[None]]) -> None:
+        for watcher in watchers:
+            watcher.cancel()
+
+    async def _detect_safely(
+        self,
+        meeting: MeetingState,
+        stored: StoredCase,
+        heard: Sequence[Segment],
+        known: list[str],
+        watchers: list[asyncio.Task[None]],
+    ) -> None:
+        """One bad detection pass (a flaky model, a full queue) shouldn't end the meeting."""
+        try:
+            await self._detect(meeting, stored, heard, known, watchers)
+        except Exception as error:
+            logger.warning("meeting %s: detection failed", meeting.id, exc_info=True)
+            self._emit(meeting, "notice", message=f"Couldn't check the last lines: {error}")
 
     async def _detect(
         self,
@@ -151,9 +171,9 @@ class MeetingService:
         stored: StoredCase,
         heard: Sequence[Segment],
         known: list[str],
-    ) -> list[asyncio.Task[None]]:
+        watchers: list[asyncio.Task[None]],
+    ) -> None:
         recent = list(heard[-self.window :])
-        watchers: list[asyncio.Task[None]] = []
 
         for found in await detect_actions(self.models, recent, known):
             action = found.candidate_action
@@ -161,8 +181,11 @@ class MeetingService:
             content = stored.case.content.model_copy(
                 update={"segments": recent, "candidate_action": action}
             )
-            case = Case(id=await self.repo.next_custom_case_id(), content=content)
-            await self.repo.upsert_cases([case], source="custom")
+
+            async with self._case_lock:
+                case = Case(id=await self.repo.next_custom_case_id(), content=content)
+                await self.repo.upsert_cases([case], source="custom")
+
             self._emit(meeting, "detected", case_id=case.id, action=action)
 
             evaluation_id = await self.runs.start(case.id, queue=True)
@@ -173,19 +196,31 @@ class MeetingService:
                 action=action,
                 evaluation_id=str(evaluation_id),
             )
+            # Tracked at once, so a later failure can't orphan it or lose its prompt.
             watchers.append(asyncio.create_task(self._watch(meeting, evaluation_id, case, action)))
-
-        return watchers
 
     async def _watch(
         self, meeting: MeetingState, evaluation_id: uuid.UUID, case: Case, action: str
     ) -> None:
         """Wait for the run, then say whether someone needs to approve it."""
-        evaluation = await self._finished(evaluation_id)
         base = {"evaluation_id": str(evaluation_id), "case_id": case.id, "action": action}
 
+        try:
+            evaluation = await self._finished(evaluation_id)
+        except TimeoutError:
+            self._emit(meeting, "run_failed", message="The check timed out.", **base)
+
+            return
+        except Exception as error:
+            logger.warning(
+                "meeting %s: lost track of run %s", meeting.id, evaluation_id, exc_info=True
+            )
+            self._emit(meeting, "run_failed", message=f"Lost track of the check: {error}", **base)
+
+            return
+
         if evaluation is None or evaluation.status != "completed":
-            error = evaluation.error if evaluation and evaluation.error else "The check timed out."
+            error = evaluation.error if evaluation and evaluation.error else "The check failed."
             self._emit(meeting, "run_failed", message=error, **base)
         elif evaluation.review_status == "pending":
             self._emit(
