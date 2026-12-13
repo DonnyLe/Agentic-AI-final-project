@@ -319,3 +319,95 @@ async def test_meeting_events_stream_in_order_then_end(live_client: httpx.AsyncC
     assert ids[0] == 3  # `after` skips what the page already has
     assert names[-1] == "done"
     assert "prompt" in names
+
+
+async def push(client: httpx.AsyncClient, meeting_id: str, speaker: str, text: str):
+    return await client.post(
+        f"/api/meetings/{meeting_id}/segments", json={"speaker": speaker, "text": text}
+    )
+
+
+async def test_live_meeting_takes_spoken_lines_and_prompts(live_client: httpx.AsyncClient) -> None:
+    started = await live_client.post("/api/meetings/live", json={"evidence_case_id": "K-109"})
+    meeting_id = started.json()["meeting_id"]
+
+    assert started.status_code == 201
+
+    for segment in K109.content.segments:
+        pushed = await push(live_client, meeting_id, segment.speaker, segment.text)
+
+        assert pushed.status_code == 201
+
+    # Nothing is final until someone ends the meeting.
+    assert (await live_client.get(f"/api/meetings/{meeting_id}")).json()["status"] == "running"
+
+    ended = await live_client.post(f"/api/meetings/{meeting_id}/end")
+    meeting = await wait_for_meeting(live_client, meeting_id)
+    heard = [e["data"] for e in meeting["events"] if e["kind"] == "segment"]
+    prompts = [e for e in meeting["events"] if e["kind"] == "prompt"]
+
+    assert ended.status_code == 200
+    assert meeting["status"] == "done"
+    assert [(s["speaker"], s["text"]) for s in heard] == [
+        (s.speaker, s.text) for s in K109.content.segments
+    ]
+    assert [s["segment_id"] for s in heard] == [f"s{i}" for i in range(1, len(heard) + 1)]
+    assert len({s["speaker_id"] for s in heard}) == len({s["speaker"] for s in heard})
+    assert len(prompts) == 1
+    assert prompts[0]["data"]["voice_ok"] is True
+
+
+async def test_live_meeting_uses_the_fixture_roster_but_todays_date(
+    live_client: httpx.AsyncClient,
+) -> None:
+    started = await live_client.post("/api/meetings/live", json={"evidence_case_id": "K-109"})
+    meeting_id = started.json()["meeting_id"]
+
+    for segment in K109.content.segments:
+        await push(live_client, meeting_id, segment.speaker, segment.text)
+
+    await live_client.post(f"/api/meetings/{meeting_id}/end")
+    meeting = await wait_for_meeting(live_client, meeting_id)
+    case_id = next(e for e in meeting["events"] if e["kind"] == "detected")["data"]["case_id"]
+    content = (await live_client.get(f"/api/cases/{case_id}")).json()["case"]["content"]
+
+    assert content["evidence"] == K109.content.evidence
+    assert content["meeting_id"] == f"LIVE-{meeting_id}"
+    assert content["meeting_type"] == "live"
+    assert content["meeting_date"] != str(K109.content.meeting_date)
+
+
+async def test_live_meeting_needs_a_known_fixture(live_client: httpx.AsyncClient) -> None:
+    response = await live_client.post("/api/meetings/live", json={"evidence_case_id": "K-999"})
+
+    assert response.status_code == 404
+
+
+async def test_lines_go_only_to_a_live_meeting_that_has_not_ended(
+    live_client: httpx.AsyncClient,
+) -> None:
+    unknown = await push(live_client, "nope", "Maya Chen", "hello")
+    replay = await live_client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 30})
+    on_replay = await push(live_client, replay.json()["meeting_id"], "Maya Chen", "hello")
+    live = (await live_client.post("/api/meetings/live", json={"evidence_case_id": "K-109"})).json()
+    blank = await push(live_client, live["meeting_id"], "Maya Chen", "   ")
+    await live_client.post(f"/api/meetings/{live['meeting_id']}/end")
+    late = await push(live_client, live["meeting_id"], "Maya Chen", "one more thing")
+    ended_twice = await live_client.post(f"/api/meetings/{live['meeting_id']}/end")
+
+    assert unknown.status_code == 404
+    assert on_replay.status_code == 409
+    assert blank.status_code == 422
+    assert late.status_code == 409
+    assert ended_twice.status_code == 409
+
+
+async def test_a_live_meeting_with_nothing_said_just_ends(live_client: httpx.AsyncClient) -> None:
+    started = await live_client.post("/api/meetings/live", json={"evidence_case_id": "K-109"})
+    meeting_id = started.json()["meeting_id"]
+
+    await live_client.post(f"/api/meetings/{meeting_id}/end")
+    meeting = await wait_for_meeting(live_client, meeting_id)
+
+    assert meeting["status"] == "done"
+    assert [e["kind"] for e in meeting["events"]] == ["done"]

@@ -8,9 +8,15 @@ from fastapi import APIRouter, Header, HTTPException, status
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from kangaroo.ai.agents.runner import CaseNotFoundError
-from kangaroo.api.schemas import MeetingStarted, StartMeeting
+from kangaroo.api.schemas import Health, MeetingStarted, NewSegment, StartLiveMeeting, StartMeeting
 from kangaroo.api.services import ServicesDep
-from kangaroo.live.meetings import MeetingService, MeetingState
+from kangaroo.live.meetings import (
+    MeetingClosedError,
+    MeetingNotFoundError,
+    MeetingService,
+    MeetingState,
+)
+from kangaroo.models.case import Segment
 
 SSE_POLL_SECONDS = 0.25
 
@@ -34,6 +40,44 @@ async def start_meeting(body: StartMeeting, svc: ServicesDep) -> MeetingStarted:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No case {body.case_id}.") from error
 
     return MeetingStarted(meeting_id=meeting_id)
+
+
+@router.post("/meetings/live", status_code=status.HTTP_201_CREATED)
+async def start_live_meeting(body: StartLiveMeeting, svc: ServicesDep) -> MeetingStarted:
+    try:
+        meeting_id = await svc.meetings.start_live(body.evidence_case_id)
+    except CaseNotFoundError as error:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"No case {body.evidence_case_id}."
+        ) from error
+
+    return MeetingStarted(meeting_id=meeting_id)
+
+
+@router.post("/meetings/{meeting_id}/segments", status_code=status.HTTP_201_CREATED)
+async def add_segment(meeting_id: str, body: NewSegment, svc: ServicesDep) -> Segment:
+    try:
+        return svc.meetings.push(meeting_id, body.speaker, body.text)
+    except MeetingNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No meeting {meeting_id}.") from error
+    except MeetingClosedError as error:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This meeting isn't taking live speech."
+        ) from error
+
+
+@router.post("/meetings/{meeting_id}/end")
+async def end_meeting(meeting_id: str, svc: ServicesDep) -> Health:
+    try:
+        svc.meetings.end(meeting_id)
+    except MeetingNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No meeting {meeting_id}.") from error
+    except MeetingClosedError as error:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This meeting isn't taking live speech."
+        ) from error
+
+    return Health(ok=True)
 
 
 @router.get("/meetings/{meeting_id}")

@@ -9,6 +9,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, JsonValue
@@ -18,7 +19,7 @@ from kangaroo.ai.llm import ModelProvider
 from kangaroo.db.records import EvaluationRecord, StoredCase
 from kangaroo.db.repository import Repository
 from kangaroo.live.detector import detect_actions
-from kangaroo.live.source import ReplaySource, TranscriptSource
+from kangaroo.live.source import QueueSource, ReplaySource, TranscriptSource
 from kangaroo.models.case import Case, Segment
 from kangaroo.voice import can_use_voice
 
@@ -30,6 +31,14 @@ type MeetingStatus = Literal["running", "done", "failed"]
 type EventKind = Literal[
     "segment", "detected", "checking", "prompt", "settled", "run_failed", "notice", "done", "failed"
 ]
+
+
+class MeetingNotFoundError(LookupError):
+    pass
+
+
+class MeetingClosedError(RuntimeError):
+    """The meeting isn't taking live speech: it's a replay, or it already ended."""
 
 
 class MeetingEvent(BaseModel):
@@ -65,6 +74,7 @@ class MeetingService:
         self.run_timeout_seconds = run_timeout_seconds
         self._meetings: dict[str, MeetingState] = {}
         self._tasks: set[asyncio.Task[None]] = set()
+        self._live: dict[str, QueueSource] = {}
         # Picking a case ID and saving the case must not interleave between meetings.
         self._case_lock = asyncio.Lock()
 
@@ -80,14 +90,64 @@ class MeetingService:
 
         return self.start(stored, source)
 
-    def start(self, stored: StoredCase, source: TranscriptSource) -> str:
+    async def start_live(self, evidence_case_id: str) -> str:
+        """A meeting fed by `push`. The roster and tickets come from a stored case, standing
+        in for the team's systems; the date and type describe the live meeting."""
+        stored = await self.repo.get_case(evidence_case_id)
+
+        if stored is None:
+            raise CaseNotFoundError(evidence_case_id)
+
+        meeting_id = uuid.uuid4().hex[:12]
+        today = date.today()
+        content = stored.case.content.model_copy(
+            update={
+                "meeting_id": f"LIVE-{meeting_id}",
+                "meeting_type": "live",
+                "meeting_date": today,
+                "meeting_weekday": today.strftime("%A"),
+            }
+        )
+        live = stored.model_copy(
+            update={"case": stored.case.model_copy(update={"content": content})}
+        )
+        source = QueueSource()
+        self._live[meeting_id] = source
+
+        return self.start(live, source, meeting_id)
+
+    def push(self, meeting_id: str, speaker: str, text: str) -> Segment:
+        return self._open_source(meeting_id).add(speaker, text)
+
+    def end(self, meeting_id: str) -> None:
+        self._open_source(meeting_id).close()
+
+    def _open_source(self, meeting_id: str) -> QueueSource:
+        meeting = self._meetings.get(meeting_id)
+
+        if meeting is None:
+            raise MeetingNotFoundError(meeting_id)
+
+        source = self._live.get(meeting_id)
+
+        if source is None or source.closed or meeting.status != "running":
+            raise MeetingClosedError(meeting_id)
+
+        return source
+
+    def start(self, stored: StoredCase, source: TranscriptSource, meeting_id: str = "") -> str:
         meeting = MeetingState(
-            id=uuid.uuid4().hex[:12], source_case_id=stored.case.id, status="running", events=[]
+            id=meeting_id or uuid.uuid4().hex[:12],
+            source_case_id=stored.case.id,
+            status="running",
+            events=[],
         )
         self._meetings[meeting.id] = meeting
 
         while len(self._meetings) > MAX_MEETINGS:
-            del self._meetings[next(iter(self._meetings))]
+            evicted = next(iter(self._meetings))
+            del self._meetings[evicted]
+            self._live.pop(evicted, None)
 
         task = asyncio.create_task(self._run(meeting, stored, source))
         self._tasks.add(task)
