@@ -4,6 +4,7 @@ import { api, type Json, useApi } from "@/api.ts";
 import { type AgentActivity, IDLE, Notice, Sidebar, TokenGate } from "@/components/Shell.tsx";
 import { useRoute } from "@/route.ts";
 import { CasesScreen } from "@/screens/CasesScreen.tsx";
+import { MeetingScreen } from "@/screens/MeetingScreen.tsx";
 import { PolicyScreen } from "@/screens/PolicyScreen.tsx";
 import { RunScreen } from "@/screens/RunScreen.tsx";
 import { RunsScreen } from "@/screens/RunsScreen.tsx";
@@ -114,6 +115,13 @@ export function App() {
             key={route.evaluationId}
             evaluationId={route.evaluationId}
             onActivity={onActivity}
+          />
+        )}
+        {route.screen === "meeting" && (
+          <MeetingScreen
+            cases={cases.data ?? []}
+            rules={policy.data?.rules ?? []}
+            onDecided={reloadRuns}
           />
         )}
         {route.screen === "policy" && (
