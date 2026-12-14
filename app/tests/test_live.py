@@ -11,8 +11,10 @@ from test_api import CASES, make_services, open_client, script, settings
 
 from kangaroo.app import create_app
 from kangaroo.config import Role
+from kangaroo.live.board import Participant, board_evidence, roster_of
 from kangaroo.live.detector import DetectedAction, DetectorOutput, detect_actions
 from kangaroo.live.source import ReplaySource
+from kangaroo.models.case import Segment
 
 K109 = CASES["K-109"]
 TICKET = "File a defect ticket for the invoice PDF job stuck in running"
@@ -411,3 +413,238 @@ async def test_a_live_meeting_with_nothing_said_just_ends(live_client: httpx.Asy
 
     assert meeting["status"] == "done"
     assert [e["kind"] for e in meeting["events"]] == ["done"]
+
+
+async def wait_for_event(client: httpx.AsyncClient, meeting_id: str, kind: str) -> list[dict]:
+    for _ in range(300):
+        events = (await client.get(f"/api/meetings/{meeting_id}")).json()["events"]
+        found = [e for e in events if e["kind"] == kind]
+
+        if found:
+            return found
+
+        await asyncio.sleep(0.01)
+
+    raise AssertionError(f"no {kind} event")
+
+
+async def test_a_blank_board_fills_with_the_tickets_the_meeting_files(tmp_path: Path) -> None:
+    again = "File another defect ticket for the invoice PDF job stuck in running"
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=2)
+    with_detector(
+        models,
+        [DETECTED, structured(DetectorOutput(actions=[DetectedAction(candidate_action=again)]))],
+        default=NOTHING,
+    )
+    app = create_app(await make_services(models), settings(), frontend_dist=tmp_path)
+
+    async for client in open_client(app):
+        people = [
+            {"name": "Maya Chen", "role": "engineer"},
+            {"name": "Tom Reyes", "role": "product manager"},
+        ]
+        started = await client.post("/api/meetings/live", json={"participants": people[:1]})
+        meeting_id = started.json()["meeting_id"]
+
+        assert started.status_code == 201
+        assert (await client.get(f"/api/meetings/{meeting_id}/board")).json() == []
+
+        # Tom joins after the start.
+        joined = await client.put(f"/api/meetings/{meeting_id}/participants", json=people)
+
+        assert joined.status_code == 200
+
+        lines = [("Maya Chen", "The invoice PDF job is stuck in running.")] * 2
+        lines.append(("Tom Reyes", "Let's file a ticket for it."))
+
+        for speaker, text in lines:
+            await push(client, meeting_id, speaker, text)
+
+        prompt = (await wait_for_event(client, meeting_id, "prompt"))[0]["data"]
+        first = (await client.get(f"/api/cases/{prompt['case_id']}")).json()["case"]["content"]
+
+        assert first["evidence"]["tickets"] == []
+        assert {p["name"]: p["role"] for p in first["evidence"]["roster"].values()} == {
+            "Maya Chen": "engineer",
+            "Tom Reyes": "product manager",
+        }
+        assert "(0 open tickets)" in first["evidence"]["duplicate_search"]
+
+        approved = await client.post(
+            f"/api/evaluations/{prompt['evaluation_id']}/reviewer-decision",
+            json={"decision": "approve", "reviewer": "Priya Nair"},
+        )
+        board = (await client.get(f"/api/meetings/{meeting_id}/board")).json()
+
+        assert approved.status_code == 201
+        assert len(board) == 1
+        assert board[0]["id"].startswith("TCK-")
+        assert board[0]["status"] == "open"
+
+        for speaker, text in lines:
+            await push(client, meeting_id, speaker, text)
+
+        await client.post(f"/api/meetings/{meeting_id}/end")
+        meeting = await wait_for_meeting(client, meeting_id)
+        detected = [e["data"] for e in meeting["events"] if e["kind"] == "detected"]
+        second = (await client.get(f"/api/cases/{detected[1]['case_id']}")).json()["case"]
+
+        # The second proposal sees the ticket the first one filed, as a possible duplicate.
+        assert second["content"]["evidence"]["tickets"] == board
+        assert "(1 open ticket)" in second["content"]["evidence"]["duplicate_search"]
+
+
+async def test_an_unknown_meeting_has_no_board(live_client: httpx.AsyncClient) -> None:
+    assert (await live_client.get("/api/meetings/nope/board")).status_code == 404
+
+
+def test_board_search_names_tickets_that_share_words_with_the_action() -> None:
+    ticket = {"id": "TCK-4", "title": "Invoice PDF job stuck", "description": "", "status": "open"}
+    heard = [Segment(segment_id="s1", speaker_id="maya-chen", speaker="Maya Chen", text="hi")]
+
+    evidence = board_evidence([], heard, [ticket], "File a ticket: invoice PDF job hangs")
+
+    assert "1 possible matches: TCK-4" in str(evidence["duplicate_search"])
+
+
+def test_the_roster_uses_declared_roles_and_marks_unknown_speakers() -> None:
+    people = [
+        Participant(name="Maya Chen", role="engineer", owns="billing"),
+        Participant(name="Priya Nair", role="designer"),
+    ]
+    heard = [
+        Segment(segment_id="s1", speaker_id="maya-chen", speaker="Maya Chen", text="hi"),
+        Segment(segment_id="s2", speaker_id="sam", speaker="Sam", text="hello"),
+    ]
+
+    assert roster_of(people, heard) == {
+        "maya-chen": {
+            "name": "Maya Chen",
+            "role": "engineer",
+            "component": "billing",
+            "owner_of": "billing",
+        },
+        "priya-nair": {
+            "name": "Priya Nair",
+            "role": "designer",
+            "component": None,
+            "owner_of": None,
+        },
+        "sam": {"name": "Sam", "role": "not recorded"},
+    }
+
+
+async def test_participants_change_only_on_an_open_live_meeting(
+    live_client: httpx.AsyncClient,
+) -> None:
+    people = [{"name": "Maya Chen", "role": "engineer"}]
+    unknown = await live_client.put("/api/meetings/nope/participants", json=people)
+    replay = await live_client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 30})
+    on_replay = await live_client.put(
+        f"/api/meetings/{replay.json()['meeting_id']}/participants", json=people
+    )
+    live = (await live_client.post("/api/meetings/live", json={})).json()
+    bad_role = await live_client.put(
+        f"/api/meetings/{live['meeting_id']}/participants",
+        json=[{"name": "Maya Chen", "role": "wizard"}],
+    )
+
+    assert unknown.status_code == 404
+    assert on_replay.status_code == 409
+    assert bad_role.status_code == 422
+
+
+async def test_the_meeting_room_lets_only_an_eligible_person_decide(tmp_path: Path) -> None:
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=1)
+    with_detector(models, [DETECTED], default=NOTHING)
+    app = create_app(await make_services(models), settings(), frontend_dist=tmp_path)
+    people = [
+        {"name": "Maya Chen", "role": "engineer"},
+        {"name": "Priya Nair", "role": "designer"},
+        {"name": "Tom Reyes", "role": "engineer"},
+    ]
+
+    async for client in open_client(app):
+        started = await client.post("/api/meetings/live", json={"participants": people})
+        meeting_id = started.json()["meeting_id"]
+
+        for speaker in ("Maya Chen", "Maya Chen", "Tom Reyes"):
+            await push(client, meeting_id, speaker, "The invoice PDF job is stuck.")
+
+        prompt = (await wait_for_event(client, meeting_id, "prompt"))[0]["data"]
+        base = f"/api/meetings/{meeting_id}/runs/{prompt['evaluation_id']}"
+        approvers = (await client.get(f"{base}/approvers")).json()
+
+        proposer, designer, engineer = [
+            await client.post(
+                f"{base}/decision", json={"decision": "approve", "reviewer": reviewer}
+            )
+            for reviewer in ("Maya Chen", "Priya Nair", "Tom Reyes")
+        ]
+        elsewhere = await client.get(f"/api/meetings/nope/runs/{prompt['evaluation_id']}/approvers")
+
+        assert approvers["names"] == ["Tom Reyes"]
+        assert approvers["rule"] == "an engineer who is not a proposer"
+        assert proposer.status_code == 409
+        assert designer.status_code == 409
+        assert "an engineer" in designer.json()["detail"]
+        assert engineer.status_code == 201
+        assert elsewhere.status_code == 404
+
+
+async def test_a_meeting_reject_without_an_outcome_declines(tmp_path: Path) -> None:
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=1)
+    with_detector(models, [DETECTED], default=NOTHING)
+    app = create_app(await make_services(models), settings(), frontend_dist=tmp_path)
+    people = [{"name": "Maya Chen", "role": "engineer"}, {"name": "Tom Reyes", "role": "engineer"}]
+
+    async for client in open_client(app):
+        started = await client.post("/api/meetings/live", json={"participants": people})
+        meeting_id = started.json()["meeting_id"]
+
+        for speaker in ("Maya Chen", "Maya Chen", "Tom Reyes"):
+            await push(client, meeting_id, speaker, "The invoice PDF job is stuck.")
+
+        prompt = (await wait_for_event(client, meeting_id, "prompt"))[0]["data"]
+        declined = await client.post(
+            f"/api/meetings/{meeting_id}/runs/{prompt['evaluation_id']}/decision",
+            json={"decision": "reject", "reviewer": "Tom Reyes", "note": "owner unclear"},
+        )
+        run = (await client.get(f"/api/runs/{prompt['evaluation_id']}")).json()
+
+        assert declined.status_code == 201
+        assert run["evaluation"]["review_status"] == "rejected"
+        assert run["reviews"][0]["outcome"] is None
+        assert run["actions"] == []
+
+
+async def test_a_stuck_detector_does_not_hold_up_the_transcript(
+    live_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = asyncio.Event()
+
+    async def rate_limited(models, segments, known):
+        await release.wait()  # e.g. a model retrying 429s
+        return []
+
+    monkeypatch.setattr("kangaroo.live.meetings.detect_actions", rate_limited)
+    started = await live_client.post("/api/meetings/live", json={})
+    meeting_id = started.json()["meeting_id"]
+
+    for index in range(5):
+        await push(live_client, meeting_id, "Maya Chen", f"line {index}")
+
+    for _ in range(100):
+        events = (await live_client.get(f"/api/meetings/{meeting_id}")).json()["events"]
+
+        if len([e for e in events if e["kind"] == "segment"]) == 5:
+            break
+
+        await asyncio.sleep(0.01)
+    else:
+        raise AssertionError("lines waited for the detector")
+
+    release.set()
+    await live_client.post(f"/api/meetings/{meeting_id}/end")
+
+    assert (await wait_for_meeting(live_client, meeting_id))["status"] == "done"

@@ -192,6 +192,33 @@ export class ApiError extends Error {
   }
 }
 
+export const ROLES = ["engineer", "designer", "product manager", "other"] as const;
+
+export type Role = (typeof ROLES)[number];
+
+/** Someone at the meeting laptop. `owns` is the component they own, if any. */
+export interface Participant {
+  name: string;
+  role: Role;
+  owns: string;
+}
+
+/** Who the policy lets decide a run. `names` null: anyone who isn't a proposer. */
+export interface Approvers {
+  rule: string;
+  names: string[] | null;
+  proposers: string[];
+}
+
+/** A ticket filed during a blank-board meeting. */
+export interface BoardTicket {
+  id: string;
+  title: string;
+  description: string;
+  status: string;
+  filed_by_approval_of: string;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   const token = readToken();
@@ -280,11 +307,26 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ case_id: caseId, delay_seconds: delaySeconds }),
     }),
-  startLiveMeeting: (evidenceCaseId: string) =>
+  /** With no case, the meeting starts from a blank ticket board. */
+  startLiveMeeting: (evidenceCaseId: string | null) =>
     request<{ meeting_id: string }>("/api/meetings/live", {
       method: "POST",
       body: JSON.stringify({ evidence_case_id: evidenceCaseId }),
     }),
+  setParticipants: (meetingId: string, participants: Participant[]) =>
+    request<{ ok: boolean }>(`/api/meetings/${meetingId}/participants`, {
+      method: "PUT",
+      body: JSON.stringify(participants),
+    }),
+  approvers: (meetingId: string, evaluationId: string) =>
+    request<Approvers>(`/api/meetings/${meetingId}/runs/${evaluationId}/approvers`),
+  /** The meeting room's decision: refused unless the reviewer may decide this run. */
+  meetingDecision: (meetingId: string, evaluationId: string, review: NewReview) =>
+    request<Review>(`/api/meetings/${meetingId}/runs/${evaluationId}/decision`, {
+      method: "POST",
+      body: JSON.stringify(review),
+    }),
+  board: (meetingId: string) => request<BoardTicket[]>(`/api/meetings/${meetingId}/board`),
   sendSegment: (meetingId: string, speaker: string, text: string) =>
     request<Segment>(`/api/meetings/${meetingId}/segments`, {
       method: "POST",
@@ -292,10 +334,11 @@ export const api = {
     }),
   endMeeting: (meetingId: string) =>
     request<{ ok: boolean }>(`/api/meetings/${meetingId}/end`, { method: "POST" }),
-  voiceSession: (evaluationId: string, approver: string) =>
+  /** Only those of `approvers` the policy lets decide end up in the session. */
+  voiceSession: (evaluationId: string, approvers: string[]) =>
     request<VoiceSession>("/api/voice/session", {
       method: "POST",
-      body: JSON.stringify({ evaluation_id: evaluationId, approver }),
+      body: JSON.stringify({ evaluation_id: evaluationId, approvers }),
     }),
 };
 

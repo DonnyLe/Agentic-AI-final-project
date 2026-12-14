@@ -1,10 +1,15 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import {
   api,
   ApiError,
+  type Approvers,
+  type BoardTicket,
   type CaseSummary,
   type MeetingEvent,
+  type Participant,
+  type Role,
+  ROLES,
   type Rule,
   type Segment,
   useApi,
@@ -16,9 +21,9 @@ import {
   rememberReviewer,
   ReviewForm,
 } from "@/components/Review.tsx";
-import { useMic } from "@/components/Mic.tsx";
+import { usePushToTalk } from "@/components/Mic.tsx";
 import { Notice, TopBar } from "@/components/Shell.tsx";
-import { useVoiceApproval } from "@/components/Voice.tsx";
+import { type RecordDecision, useVoiceApproval } from "@/components/Voice.tsx";
 
 const SPEEDS = [
   { label: "Fast (0.5s per line)", seconds: 0.5 },
@@ -113,11 +118,113 @@ const INPUT =
 /** Told when an approver is on a spoken call, so the meeting mic can pause meanwhile. */
 const CallContext = createContext<(active: boolean) => void>(() => undefined);
 
-function VoiceControls({ evaluationId, onEnded }: { evaluationId: string; onEnded: () => void }) {
+interface MeetingRoom {
+  meetingId: string;
+  /** Everyone at the laptop: who a spoken prompt may be put to. */
+  people: string[];
+  /** The run Kangaroo is asking about out loud on its own, if any. */
+  autoTarget: string | null;
+  /** The auto-asked call ended, or couldn't start. */
+  autoDone: () => void;
+  /** Who last held their name button during the current approval call, if anyone. */
+  answerer: () => string | null;
+}
+
+const RoomContext = createContext<MeetingRoom>({
+  meetingId: "",
+  people: [],
+  autoTarget: null,
+  autoDone: () => undefined,
+  answerer: () => null,
+});
+
+function samePerson(a: string, b: string): boolean {
+  const key = (name: string) => name.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+
+  return key(a) === key(b);
+}
+
+/** Of `people`, those `approvers` lets decide. */
+function eligibleAmong(approvers: Approvers, people: string[]): string[] {
+  return people.filter(
+    (person) =>
+      person.trim() &&
+      !approvers.proposers.some((proposer) => samePerson(proposer, person)) &&
+      (approvers.names === null || approvers.names.some((name) => samePerson(name, person))),
+  );
+}
+
+/** Who may decide, in words, for the card. */
+function whoMayDecide(approvers: Approvers): string {
+  if (approvers.names === null) {
+    const proposers = approvers.proposers.join(" and ");
+
+    return proposers ? `Anyone except ${proposers} can decide.` : "Anyone can decide.";
+  }
+
+  if (approvers.names.length === 0) {
+    return `No one here can decide this. It needs ${approvers.rule}.`;
+  }
+
+  return `Can decide: ${approvers.names.join(", ")} (${approvers.rule}).`;
+}
+
+function VoiceControls({
+  evaluationId,
+  approvers,
+  onEnded,
+}: {
+  evaluationId: string;
+  approvers: Approvers;
+  onEnded: () => void;
+}) {
   const [name, setName] = useState(readReviewer);
-  const voice = useVoiceApproval(evaluationId, onEnded);
+  const room = useContext(RoomContext);
+  const { autoDone, meetingId } = room;
+  const auto = room.autoTarget === evaluationId;
+  // Who the current call was put to.
+  const asked = useRef<string[]>([]);
+
+  // The decider is whoever held their name button while answering; with only one person
+  // who may decide, it's them.
+  const record: RecordDecision = async (decision, reason) => {
+    const pool = eligibleAmong(approvers, asked.current);
+    const held = room.answerer();
+    const decider = held ?? (pool.length === 1 ? pool[0] : undefined);
+
+    if (!decider) {
+      return "Not recorded: nobody held their name button. Ask whoever is deciding to hold their name button and answer again.";
+    }
+
+    try {
+      await api.meetingDecision(meetingId, evaluationId, {
+        decision,
+        reviewer: decider,
+        note: reason.trim() || (decision === "approve" ? "Approved by voice." : ""),
+      });
+
+      return `Recorded: ${decider} ${decision === "approve" ? "approved" : "rejected"} it.`;
+    } catch (reason) {
+      return `Not recorded: ${reason instanceof ApiError ? reason.message : "the server didn't answer"}`;
+    }
+  };
+
+  const voice = useVoiceApproval(
+    evaluationId,
+    () => {
+      if (auto) {
+        autoDone();
+      }
+
+      onEnded();
+    },
+    record,
+  );
+
   const calling = voice.state !== "idle";
   const setInCall = useContext(CallContext);
+  const autoStarted = useRef(false);
+  const { start } = voice;
 
   useEffect(() => {
     setInCall(calling);
@@ -125,9 +232,31 @@ function VoiceControls({ evaluationId, onEnded }: { evaluationId: string; onEnde
     return () => setInCall(false);
   }, [calling, setInCall]);
 
+  // Kangaroo's turn at a pause: put the prompt to everyone at the laptop who may decide it.
+  useEffect(() => {
+    if (!auto || autoStarted.current) {
+      return;
+    }
+
+    autoStarted.current = true;
+    asked.current = room.people;
+    start(room.people).then(
+      () => undefined,
+      () => autoDone(),
+    );
+  }, [auto, start, room.people, autoDone]);
+
+  // A refused or failed start never connects; hand the floor back.
+  useEffect(() => {
+    if (auto && autoStarted.current && voice.state === "idle" && voice.error) {
+      autoDone();
+    }
+  }, [auto, voice.state, voice.error, autoDone]);
+
   const talk = () => {
     rememberReviewer(name.trim());
-    void voice.start(name.trim());
+    asked.current = [name.trim()];
+    void voice.start([name.trim()]);
   };
 
   return (
@@ -162,7 +291,9 @@ function VoiceControls({ evaluationId, onEnded }: { evaluationId: string; onEnde
       </div>
       {voice.state === "live" && (
         <p className="mt-2 text-xs text-ink-3">
-          {voice.speaking ? "Kangaroo is speaking…" : "Listening. Say approve or reject."}
+          {voice.speaking
+            ? "Kangaroo is speaking…"
+            : "Listening. Hold your name button and say approve or reject."}
         </p>
       )}
       {voice.error && (
@@ -184,6 +315,12 @@ function PromptCard({
   onDecided: () => void;
 }) {
   const run = useApi(`run:${item.evaluationId}`, () => api.run(item.evaluationId));
+  const { meetingId } = useContext(RoomContext);
+
+  const approvers = useApi(`approvers:${meetingId}:${item.evaluationId}`, () =>
+    api.approvers(meetingId, item.evaluationId),
+  );
+
   const { reload } = run;
 
   const refresh = () => {
@@ -212,9 +349,23 @@ function PromptCard({
   return (
     <div className="mt-3">
       <ProposedActionCard evaluation={evaluation} />
-      {item.voiceOk && <VoiceControls evaluationId={item.evaluationId} onEnded={refresh} />}
+      {approvers.data && (
+        <p className="mt-3 text-[13px] font-medium text-ink-2">{whoMayDecide(approvers.data)}</p>
+      )}
+      {item.voiceOk && approvers.data && approvers.data.names?.length !== 0 && (
+        <VoiceControls
+          evaluationId={item.evaluationId}
+          approvers={approvers.data}
+          onEnded={refresh}
+        />
+      )}
       <div className="mt-4">
-        <ReviewForm evaluation={evaluation} rules={rules} onSaved={refresh} />
+        <ReviewForm
+          evaluation={evaluation}
+          rules={rules}
+          onSaved={refresh}
+          submit={(review) => api.meetingDecision(meetingId, item.evaluationId, review)}
+        />
       </div>
     </div>
   );
@@ -268,7 +419,7 @@ function Setup({
   onStart,
 }: {
   cases: CaseSummary[];
-  onStart: (meetingId: string, live: boolean) => void;
+  onStart: (meetingId: string, live: boolean, blank: boolean) => void;
 }) {
   const [live, setLive] = useState(true);
   const [caseId, setCaseId] = useState("");
@@ -282,10 +433,10 @@ function Setup({
 
     try {
       const started = live
-        ? await api.startLiveMeeting(caseId)
+        ? await api.startLiveMeeting(caseId || null)
         : await api.startMeeting(caseId, seconds);
 
-      onStart(started.meeting_id, live);
+      onStart(started.meeting_id, live, live && !caseId);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "Couldn't start the meeting.");
     } finally {
@@ -298,7 +449,7 @@ function Setup({
       <h1 className="text-lg font-medium">{live ? "Start a live meeting" : "Replay a meeting"}</h1>
       <p className="mt-1 text-[13px] text-ink-2">
         {live
-          ? "Kangaroo listens through your microphone, catches actions people propose, checks them against policy and asks the right person to approve."
+          ? "Everyone shares one laptop, adds themselves with their role, and holds their own button to talk. Kangaroo catches actions people propose, checks them against policy and asks someone else to approve."
           : "Kangaroo reads a recorded transcript line by line, then does the same: catch actions, check policy, ask for approval."}
       </p>
       <div className="mt-4 flex gap-1.5">
@@ -319,13 +470,17 @@ function Setup({
       </div>
       <div className="mt-4 space-y-3">
         <label className="block text-xs text-ink-3">
-          {live ? "Use the roster and tickets from" : "Meeting to replay"}
+          {live ? "Team systems" : "Meeting to replay"}
           <select
             value={caseId}
             onChange={(event) => setCaseId(event.target.value)}
             className={`${INPUT} mt-1 w-full`}
           >
-            <option value="">Choose a meeting…</option>
+            <option value="">
+              {live
+                ? "Blank board: no tickets yet, the team is the people you add"
+                : "Choose a meeting…"}
+            </option>
             {cases.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.id} · {item.meeting_type} · {item.candidate_action.slice(0, 60)}
@@ -349,7 +504,7 @@ function Setup({
         <button
           type="button"
           onClick={() => void begin()}
-          disabled={!caseId || starting}
+          disabled={(!live && !caseId) || starting}
           className="w-full rounded-lg bg-ink py-2.5 text-sm font-medium text-cream hover:bg-ink-2 disabled:opacity-40"
         >
           Start meeting
@@ -360,85 +515,308 @@ function Setup({
   );
 }
 
-/** The microphone strip of a live meeting: who is talking, and the line being heard. */
+const PEOPLE_KEY = "kangaroo.people";
+
+function isRole(value: string): value is Role {
+  return ROLES.some((role) => role === value);
+}
+
+/** Saved one person per line, as name|role|owns. */
+function readPeople(): Participant[] {
+  const saved = (localStorage.getItem(PEOPLE_KEY) ?? "").split("\n").flatMap((line) => {
+    const [name = "", role = "", owns = ""] = line.split("|");
+
+    return name && isRole(role) ? [{ name, role, owns }] : [];
+  });
+
+  const me = readReviewer();
+
+  return saved.length > 0 ? saved : me ? [{ name: me, role: "engineer", owns: "" }] : [];
+}
+
+function writePeople(people: Participant[]) {
+  localStorage.setItem(
+    PEOPLE_KEY,
+    people.map((person) => `${person.name}|${person.role}|${person.owns}`).join("\n"),
+  );
+}
+
+const AUTO_KEY = "kangaroo.autoAsk";
+
+/** How long nobody holds a talk button before Kangaroo asks out loud. */
+const PAUSE_MS = 3000;
+
+function describe(person: Participant): string {
+  return person.owns ? `${person.role}, owns ${person.owns}` : person.role;
+}
+
+const BUTTON = "rounded-lg border px-3 py-1.5 text-sm select-none touch-none disabled:opacity-40";
+
+/** The talk strip of a live meeting: one push-to-talk button per person at the laptop. */
 function LiveBar({
   meetingId,
   ended,
   paused,
+  people,
+  onPeople,
+  onBusy,
+  autoAsk,
+  onAutoAsk,
+  answering,
+  onAnswer,
 }: {
   meetingId: string;
   ended: boolean;
   paused: boolean;
+  people: Participant[];
+  onPeople: (people: Participant[]) => void;
+  /** Someone is talking, or their last words are still coming in. */
+  onBusy: (busy: boolean) => void;
+  autoAsk: boolean;
+  onAutoAsk: (on: boolean) => void;
+  /** During an approval call: who is holding their name button to answer. */
+  answering: string | null;
+  onAnswer: (person: string | null) => void;
 }) {
-  const [speaker, setSpeaker] = useState(readReviewer);
+  const [adding, setAdding] = useState("");
+  const [role, setRole] = useState<Role>("engineer");
+  const [owns, setOwns] = useState("");
   const [error, setError] = useState("");
-  const name = speaker.trim();
 
-  const mic = useMic((text) => {
-    api.sendSegment(meetingId, name, text).catch((reason: Error) => setError(reason.message));
-  }, paused || ended);
+  const ptt = usePushToTalk((speaker, text) => {
+    api.sendSegment(meetingId, speaker, text).catch((reason: Error) => setError(reason.message));
+  });
+
+  const { press, release } = ptt;
+  const locked = ended || paused;
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const callRef = useRef(paused && !ended);
+  callRef.current = paused && !ended;
+
+  // During an approval call the buttons don't transcribe (the call has the mic); holding one
+  // says who is answering.
+  const hold = useCallback(
+    (person: string) => (callRef.current ? onAnswer(person) : press(person)),
+    [onAnswer, press],
+  );
+
+  const letGo = useCallback(
+    () => (callRef.current ? onAnswer(null) : release()),
+    [onAnswer, release],
+  );
+
+  const save = onPeople;
+
+  useEffect(() => onBusy(ptt.busy), [ptt.busy, onBusy]);
+
+  const add = () => {
+    const name = adding.trim().replaceAll("|", " ");
+
+    if (name && !people.some((person) => person.name === name)) {
+      save([...people, { name, role, owns: owns.trim().replaceAll("|", " ") }]);
+    }
+
+    setAdding("");
+    setOwns("");
+  };
+
+  // The server builds the meeting's roster from these roles.
+  useEffect(() => {
+    if (!ended) {
+      api.setParticipants(meetingId, people).catch((reason: Error) => setError(reason.message));
+    }
+  }, [meetingId, people, ended]);
+
+  // An approval call or the end of the meeting takes the floor from whoever is talking.
+  useEffect(() => {
+    if (locked) {
+      release();
+    }
+  }, [locked, release]);
+
+  // Hold 1-9 to talk as the person with that number.
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      const person = people[Number(event.key) - 1]?.name;
+      const typing = event.target instanceof HTMLInputElement;
+
+      if (person && !event.repeat && !typing && (!lockedRef.current || callRef.current)) {
+        hold(person);
+      }
+    };
+
+    const up = (event: KeyboardEvent) => {
+      if (people[Number(event.key) - 1]) {
+        letGo();
+      }
+    };
+
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, [people, hold, letGo]);
+
+  const status = paused
+    ? answering
+      ? `${answering} is answering Kangaroo.`
+      : "On the approval call: whoever answers, hold your name button while you talk."
+    : ptt.talking
+      ? `${ptt.talking}: ${ptt.interim || "…"}`
+      : ptt.busy
+        ? "Finishing the last line…"
+        : "Hold your name (or its number key) while you talk.";
 
   return (
     <div className="border-b border-line bg-white px-6 py-3">
       <div className="flex flex-wrap items-center gap-2">
-        <input
-          value={speaker}
-          onChange={(event) => setSpeaker(event.target.value)}
-          onBlur={() => rememberReviewer(name)}
-          placeholder="Who is speaking?"
-          className={`${INPUT} w-48`}
-        />
-        {mic.listening ? (
-          <button
-            type="button"
-            onClick={mic.stop}
-            className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink-2 hover:border-ink-3"
+        {people.map(({ name: person, ...details }, index) => {
+          const holding = paused ? answering === person : ptt.talking === person;
+
+          return (
+            <span
+              key={person}
+              className="group relative"
+              title={describe({ name: person, ...details })}
+            >
+              <button
+                type="button"
+                disabled={ended || (!paused && (!ptt.supported || (ptt.busy && !holding)))}
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  hold(person);
+                }}
+                onPointerUp={letGo}
+                onPointerCancel={letGo}
+                className={`${BUTTON} ${
+                  holding
+                    ? "border-bad bg-bad text-white"
+                    : "border-line bg-white text-ink hover:border-ink-3"
+                }`}
+              >
+                <span className="mr-1.5 text-[11px] text-ink-3 group-has-[button.bg-bad]:text-white/70">
+                  {index + 1}
+                </span>
+                {holding ? `${person} · ${paused ? "answering" : "talking"}` : person}
+                <span className={`ml-1.5 text-[11px] ${holding ? "text-white/70" : "text-ink-3"}`}>
+                  {details.owns ? `${details.role} · ${details.owns}` : details.role}
+                </span>
+              </button>
+              {!ptt.busy && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${person}`}
+                  onClick={() => save(people.filter((other) => other.name !== person))}
+                  className="absolute -top-1.5 -right-1.5 hidden size-4 rounded-full bg-ink-3 text-[10px] leading-4 text-white group-hover:block"
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          );
+        })}
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            add();
+          }}
+          className="flex gap-1"
+        >
+          <input
+            value={adding}
+            onChange={(event) => setAdding(event.target.value)}
+            placeholder="Add a person"
+            className={`${INPUT} w-32`}
+          />
+          <select
+            value={role}
+            onChange={(event) => {
+              const next = event.target.value;
+
+              if (isRole(next)) {
+                setRole(next);
+              }
+            }}
+            className={INPUT}
           >
-            Mute
-          </button>
-        ) : (
+            {ROLES.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+          <input
+            value={owns}
+            onChange={(event) => setOwns(event.target.value)}
+            placeholder="Owns (optional)"
+            className={`${INPUT} w-32`}
+          />
           <button
-            type="button"
-            onClick={mic.start}
-            disabled={!mic.supported || !name || ended}
-            className="rounded-lg bg-ink px-3 py-1.5 text-sm font-medium text-cream hover:bg-ink-2 disabled:opacity-40"
+            type="submit"
+            disabled={!adding.trim()}
+            className={`${BUTTON} border-line bg-white text-ink-2 hover:border-ink-3`}
           >
-            Start listening
+            Add
           </button>
-        )}
+        </form>
+        <label className="ml-auto flex items-center gap-1.5 text-xs text-ink-2">
+          <input
+            type="checkbox"
+            checked={autoAsk}
+            onChange={(event) => onAutoAsk(event.target.checked)}
+          />
+          Ask out loud at pauses
+        </label>
         <button
           type="button"
           onClick={() => {
-            mic.stop();
+            release();
             api.endMeeting(meetingId).catch((reason: Error) => setError(reason.message));
           }}
           disabled={ended}
-          className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink-2 hover:border-bad/40 hover:text-bad disabled:opacity-40"
+          className={`${BUTTON} border-line bg-white text-ink-2 hover:border-bad/40 hover:text-bad`}
         >
           End meeting
         </button>
-        <p className="min-w-0 flex-1 truncate text-xs text-ink-3">
-          {paused && mic.listening
-            ? "Paused during the approval call."
-            : mic.listening
-              ? mic.interim || "Listening…"
-              : ""}
-        </p>
       </div>
-      <p className="mt-1.5 text-[11px] text-ink-3">
-        Lines are credited to the name above. Change it when someone else starts talking.
-      </p>
-      {!mic.supported && (
+      <p className="mt-1.5 truncate text-xs text-ink-3">{status}</p>
+      {!ptt.supported && (
         <div className="mt-2">
           <Notice tone="error">
             This browser has no speech recognition. Use Chrome, Edge or Safari.
           </Notice>
         </div>
       )}
-      {(mic.error || error) && (
+      {(ptt.error || error) && (
         <div className="mt-2">
-          <Notice tone="error">{mic.error || error}</Notice>
+          <Notice tone="error">{ptt.error || error}</Notice>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** The tickets filed so far in a blank-board meeting. */
+function Board({ tickets }: { tickets: BoardTicket[] }) {
+  return (
+    <div className="mb-4 rounded-xl border border-line bg-white px-4 py-3">
+      <h3 className="text-xs font-medium text-ink-3">Team board</h3>
+      {tickets.length === 0 ? (
+        <p className="mt-1 text-[13px] text-ink-3">No tickets yet. Propose one out loud.</p>
+      ) : (
+        <ul className="mt-2 space-y-2">
+          {tickets.map((ticket) => (
+            <li key={ticket.id} className="text-[13px] leading-snug">
+              <span className="font-mono text-xs text-ink-3">{ticket.id}</span>{" "}
+              <span className="font-medium">{ticket.title}</span>
+              <span className="text-ink-3"> · approved by {ticket.filed_by_approval_of}</span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -453,12 +831,100 @@ export function MeetingScreen({
   rules: Rule[];
   onDecided: () => void;
 }) {
-  const [meeting, setMeeting] = useState<{ id: string; live: boolean } | null>(null);
+  const [meeting, setMeeting] = useState<{ id: string; live: boolean; blank: boolean } | null>(
+    null,
+  );
+
   const [inCall, setInCall] = useState(false);
+  const [people, setPeople] = useState(readPeople);
+  const [autoAsk, setAutoAsk] = useState(() => localStorage.getItem(AUTO_KEY) !== "off");
+  const [autoTarget, setAutoTarget] = useState<string | null>(null);
+  const [answering, setAnswering] = useState<string | null>(null);
+  // Who last held their button during this call: they may let go before saying "yes".
+  const lastAnswerer = useRef<string | null>(null);
+  // When the last talk ended; null while someone is talking.
+  const [quietSince, setQuietSince] = useState<number | null>(() => Date.now());
+  const asked = useRef(new Set<string>());
   const meetingId = meeting?.id ?? null;
   const stream = useMeetingStream(meetingId);
   const failure = stream.events.find((event) => event.kind === "failed");
   const items = itemsOf(stream.events);
+
+  const board = useApi(meeting?.blank ? `board:${meeting.id}` : null, () =>
+    api.board(meeting?.id ?? ""),
+  );
+
+  const decided = () => {
+    board.reload();
+    onDecided();
+  };
+
+  const savePeople = (next: Participant[]) => {
+    setPeople(next);
+    writePeople(next);
+  };
+
+  const onAnswer = useCallback((person: string | null) => {
+    setAnswering(person);
+
+    if (person) {
+      lastAnswerer.current = person;
+    }
+  }, []);
+
+  // Each call starts with no answerer: an earlier call's must not decide this one.
+  useEffect(() => {
+    if (inCall) {
+      lastAnswerer.current = null;
+    } else {
+      setAnswering(null);
+    }
+  }, [inCall]);
+
+  const onBusy = useCallback((busy: boolean) => setQuietSince(busy ? null : Date.now()), []);
+
+  // The next spoken prompt waits for a fresh pause after this call.
+  const autoDone = useCallback(() => {
+    setAutoTarget(null);
+    setQuietSince((since) => (since === null ? null : Date.now()));
+  }, []);
+
+  // At a pause in a live meeting, ask out loud about the oldest prompt not asked yet.
+  const waiting = items.find(
+    (item) => item.stage === "prompt" && item.voiceOk && !asked.current.has(item.evaluationId),
+  );
+
+  const ready =
+    meeting?.live === true && autoAsk && !inCall && autoTarget === null && quietSince !== null;
+
+  const nextId = ready ? waiting?.evaluationId : undefined;
+
+  useEffect(() => {
+    if (nextId === undefined || quietSince === null) {
+      return;
+    }
+
+    const timer = setTimeout(
+      () => {
+        asked.current.add(nextId);
+        setAutoTarget(nextId);
+      },
+      Math.max(0, quietSince + PAUSE_MS - Date.now()),
+    );
+
+    return () => clearTimeout(timer);
+  }, [nextId, quietSince]);
+
+  // A target whose card can't call (already decided, no one eligible) mustn't hold the floor.
+  useEffect(() => {
+    if (autoTarget === null || inCall) {
+      return;
+    }
+
+    const timer = setTimeout(autoDone, 10_000);
+
+    return () => clearTimeout(timer);
+  }, [autoTarget, inCall, autoDone]);
 
   const leave = () => {
     if (meeting?.live && !stream.ended) {
@@ -471,51 +937,78 @@ export function MeetingScreen({
 
   return (
     <CallContext.Provider value={setInCall}>
-      <TopBar crumbs={["Meeting room"]}>
-        {meeting && (
-          <button
-            type="button"
-            onClick={leave}
-            className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink-2 hover:border-ink-3"
-          >
-            {stream.ended ? "New meeting" : "Leave"}
-          </button>
-        )}
-      </TopBar>
-      {meeting === null ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <Setup cases={cases} onStart={(id, live) => setMeeting({ id, live })} />
-        </div>
-      ) : (
-        <>
-          {meeting.live && <LiveBar meetingId={meeting.id} ended={stream.ended} paused={inCall} />}
-          <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line">
-            <section className="min-h-0 overflow-y-auto p-6">
-              <h2 className="mb-3 text-xs font-medium text-ink-3">
-                Transcript{stream.ended ? " (ended)" : ""}
-              </h2>
-              <Transcript segments={segmentsOf(stream.events)} />
-            </section>
-            <section className="min-h-0 overflow-y-auto bg-cream/50 p-6">
-              <h2 className="mb-3 text-xs font-medium text-ink-3">Kangaroo</h2>
-              {failure?.kind === "failed" && <Notice tone="error">{failure.data.message}</Notice>}
-              {noticesOf(stream.events).map((message) => (
-                <div key={message} className="mb-3">
-                  <Notice>{message}</Notice>
-                </div>
-              ))}
-              {items.length === 0 && !failure && (
-                <p className="text-[13px] text-ink-3">Listening for actions…</p>
-              )}
-              <ul className="space-y-3">
-                {items.map((item) => (
-                  <ItemCard key={item.caseId} item={item} rules={rules} onDecided={onDecided} />
-                ))}
-              </ul>
-            </section>
+      <RoomContext.Provider
+        value={{
+          meetingId: meeting?.id ?? "",
+          people: people.map((person) => person.name),
+          autoTarget,
+          autoDone,
+          answerer: () => lastAnswerer.current,
+        }}
+      >
+        <TopBar crumbs={["Meeting room"]}>
+          {meeting && (
+            <button
+              type="button"
+              onClick={leave}
+              className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink-2 hover:border-ink-3"
+            >
+              {stream.ended ? "New meeting" : "Leave"}
+            </button>
+          )}
+        </TopBar>
+        {meeting === null ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <Setup cases={cases} onStart={(id, live, blank) => setMeeting({ id, live, blank })} />
           </div>
-        </>
-      )}
+        ) : (
+          <>
+            {meeting.live && (
+              <LiveBar
+                meetingId={meeting.id}
+                ended={stream.ended}
+                paused={inCall}
+                people={people}
+                onPeople={savePeople}
+                onBusy={onBusy}
+                autoAsk={autoAsk}
+                answering={answering}
+                onAnswer={onAnswer}
+                onAutoAsk={(on) => {
+                  setAutoAsk(on);
+                  localStorage.setItem(AUTO_KEY, on ? "on" : "off");
+                }}
+              />
+            )}
+            <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line">
+              <section className="min-h-0 overflow-y-auto p-6">
+                <h2 className="mb-3 text-xs font-medium text-ink-3">
+                  Transcript{stream.ended ? " (ended)" : ""}
+                </h2>
+                <Transcript segments={segmentsOf(stream.events)} />
+              </section>
+              <section className="min-h-0 overflow-y-auto bg-cream/50 p-6">
+                <h2 className="mb-3 text-xs font-medium text-ink-3">Kangaroo</h2>
+                {meeting.blank && <Board tickets={board.data ?? []} />}
+                {failure?.kind === "failed" && <Notice tone="error">{failure.data.message}</Notice>}
+                {noticesOf(stream.events).map((message) => (
+                  <div key={message} className="mb-3">
+                    <Notice>{message}</Notice>
+                  </div>
+                ))}
+                {items.length === 0 && !failure && (
+                  <p className="text-[13px] text-ink-3">Listening for actions…</p>
+                )}
+                <ul className="space-y-3">
+                  {items.map((item) => (
+                    <ItemCard key={item.caseId} item={item} rules={rules} onDecided={decided} />
+                  ))}
+                </ul>
+              </section>
+            </div>
+          </>
+        )}
+      </RoomContext.Provider>
     </CallContext.Provider>
   );
 }

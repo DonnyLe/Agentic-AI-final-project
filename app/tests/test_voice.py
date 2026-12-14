@@ -38,9 +38,9 @@ def voice_settings(access_token: str = "") -> Settings:
 def test_token_round_trip_and_tamper() -> None:
     tokens = VoiceTokens(SECRET)
     evaluation_id = uuid.uuid4()
-    token = tokens.mint(evaluation_id, "Priya Nair", ttl_seconds=60)
+    token = tokens.mint(evaluation_id, ["Dev Patel"], ttl_seconds=60)
 
-    assert tokens.verify(token) == (evaluation_id, "Priya Nair")
+    assert tokens.verify(token) == (evaluation_id, ["Dev Patel"])
 
     payload, signature = token.rsplit(".", 1)
 
@@ -56,7 +56,7 @@ def test_token_round_trip_and_tamper() -> None:
 
 def test_token_expires() -> None:
     tokens = VoiceTokens(SECRET)
-    token = tokens.mint(uuid.uuid4(), "Priya Nair", ttl_seconds=-1)
+    token = tokens.mint(uuid.uuid4(), ["Dev Patel"], ttl_seconds=-1)
 
     with pytest.raises(VoiceTokenError, match="expired"):
         tokens.verify(token)
@@ -70,7 +70,7 @@ def test_non_ascii_signature_is_just_invalid() -> None:
 def test_tokens_are_not_signed_with_the_raw_webhook_secret() -> None:
     """The browser holds a token, so the header secret must not be the signing key."""
     evaluation_id = uuid.uuid4()
-    claims = json.dumps({"e": str(evaluation_id), "a": "Priya Nair", "x": int(time.time()) + 60})
+    claims = json.dumps({"e": str(evaluation_id), "a": ["Dev Patel"], "x": int(time.time()) + 60})
     payload = base64.urlsafe_b64encode(claims.encode()).decode()
     forged = f"{payload}.{hmac.new(SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()}"
 
@@ -92,7 +92,7 @@ async def voice_client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
         yield test_client
 
 
-def session_body(detail: dict, approver: str = "Priya Nair") -> dict:
+def session_body(detail: dict, approver: str = "Dev Patel") -> dict:
     return {"evaluation_id": detail["evaluation"]["id"], "approver": approver}
 
 
@@ -111,16 +111,16 @@ async def test_session_returns_signed_url_and_variables(voice_client: httpx.Asyn
     assert body["signed_url"] == SIGNED_URL
     assert route.calls.last.request.url.params["agent_id"] == AGENT_ID
     assert route.calls.last.request.headers["xi-api-key"] == "xi-key"
-    assert variables["approver_name"] == "Priya Nair"
+    assert variables["approver_name"] == "Dev Patel"
     assert variables["proposer"] == "Maya Chen"
     assert variables["action"]
     assert variables["summary"]
 
     # The token in the variables is bound to this run and this approver.
-    evaluation_id, approver = VoiceTokens(SECRET).verify(variables["session_token"])
+    evaluation_id, approvers = VoiceTokens(SECRET).verify(variables["session_token"])
 
     assert str(evaluation_id) == detail["evaluation"]["id"]
-    assert approver == "Priya Nair"
+    assert approvers == ["Dev Patel"]
 
 
 @respx.mock
@@ -143,10 +143,10 @@ async def test_session_needs_a_run_waiting_for_review(voice_client: httpx.AsyncC
     respx.get("https://api.elevenlabs.io/v1/convai/conversation/get-signed-url").respond(
         json={"signed_url": SIGNED_URL}
     )
-    missing = {"evaluation_id": str(uuid.uuid4()), "approver": "Priya Nair"}
+    missing = {"evaluation_id": str(uuid.uuid4()), "approver": "Dev Patel"}
     detail = await start_and_wait(voice_client, "K-109")
     review_url = f"/api/evaluations/{detail['evaluation']['id']}/reviewer-decision"
-    await voice_client.post(review_url, json={"decision": "approve", "reviewer": "Priya Nair"})
+    await voice_client.post(review_url, json={"decision": "approve", "reviewer": "Dev Patel"})
 
     unknown = await voice_client.post("/api/voice/session", json=missing)
     decided = await voice_client.post("/api/voice/session", json=session_body(detail))
@@ -183,10 +183,10 @@ def decision_body(token: str, decision: str = "approve", reason: str = "") -> di
     return {"session_token": token, "decision": decision, "reason": reason}
 
 
-def token_for(detail: dict, approver: str = "Priya Nair", ttl: int = 60) -> str:
+def token_for(detail: dict, approver: str = "Dev Patel", ttl: int = 60) -> str:
     evaluation_id = uuid.UUID(detail["evaluation"]["id"])
 
-    return VoiceTokens(SECRET).mint(evaluation_id, approver, ttl_seconds=ttl)
+    return VoiceTokens(SECRET).mint(evaluation_id, [approver], ttl_seconds=ttl)
 
 
 async def test_spoken_approval_runs_the_action(voice_client: httpx.AsyncClient) -> None:
@@ -203,9 +203,9 @@ async def test_spoken_approval_runs_the_action(voice_client: httpx.AsyncClient) 
     assert response.json() == {"recorded": True, "decision": "approve", "message": "Approved."}
     assert after["evaluation"]["review_status"] == "approved"
     assert [(a["operation"], a["authorized_by"]) for a in after["actions"]] == [
-        ("file_ticket", "Priya Nair")
+        ("file_ticket", "Dev Patel")
     ]
-    assert after["reviews"][0]["reviewer"] == "Priya Nair"
+    assert after["reviews"][0]["reviewer"] == "Dev Patel"
 
 
 async def test_spoken_rejection_keeps_the_reason_and_runs_nothing(
@@ -351,7 +351,7 @@ async def test_the_decision_webhook_works_with_an_access_token(tmp_path: Path) -
 
             await asyncio.sleep(0.01)
 
-        token = VoiceTokens(SECRET).mint(uuid.UUID(evaluation_id), "Priya Nair", 60)
+        token = VoiceTokens(SECRET).mint(uuid.UUID(evaluation_id), ["Dev Patel"], 60)
         response = await client.post(
             "/api/voice/decision",
             json=decision_body(token),
@@ -359,3 +359,60 @@ async def test_the_decision_webhook_works_with_an_access_token(tmp_path: Path) -
         )
 
         assert response.status_code == 200
+
+
+@respx.mock
+async def test_session_keeps_only_people_the_tier_allows(voice_client: httpx.AsyncClient) -> None:
+    respx.get("https://api.elevenlabs.io/v1/convai/conversation/get-signed-url").respond(
+        json={"signed_url": SIGNED_URL}
+    )
+    detail = await start_and_wait(voice_client, "K-109")
+    # A T2 ticket: engineers on the roster who didn't propose it. Priya isn't on the roster.
+    everyone = ["Maya Chen", "Priya Nair", "Dev Patel", "Sam Whitfield"]
+
+    outsider = await voice_client.post(
+        "/api/voice/session", json=session_body(detail, "Priya Nair")
+    )
+    room = await voice_client.post(
+        "/api/voice/session",
+        json={"evaluation_id": detail["evaluation"]["id"], "approvers": everyone},
+    )
+    variables = room.json()["dynamic_variables"]
+
+    assert outsider.status_code == 409
+    assert "an engineer who is not a proposer" in outsider.json()["detail"]
+    assert room.status_code == 200
+    assert variables["approver_name"] == "Dev Patel or Sam Whitfield"
+    assert VoiceTokens(SECRET).verify(variables["session_token"])[1] == [
+        "Dev Patel",
+        "Sam Whitfield",
+    ]
+
+
+async def test_with_several_approvers_the_agent_must_say_who_decided(
+    voice_client: httpx.AsyncClient,
+) -> None:
+    detail = await start_and_wait(voice_client, "K-109")
+    evaluation_id = uuid.UUID(detail["evaluation"]["id"])
+    token = VoiceTokens(SECRET).mint(evaluation_id, ["Dev Patel", "Sam Whitfield"], 60)
+    headers = {"X-Voice-Secret": SECRET}
+
+    nobody = await voice_client.post(
+        "/api/voice/decision", json=decision_body(token), headers=headers
+    )
+    stranger = await voice_client.post(
+        "/api/voice/decision",
+        json={**decision_body(token), "approver": "Maya Chen"},
+        headers=headers,
+    )
+    sam = await voice_client.post(
+        "/api/voice/decision",
+        json={**decision_body(token), "approver": "sam whitfield"},
+        headers=headers,
+    )
+    after = (await voice_client.get(f"/api/runs/{evaluation_id}")).json()
+
+    assert nobody.status_code == 409
+    assert stranger.status_code == 409
+    assert sam.status_code == 200
+    assert after["reviews"][0]["reviewer"] == "Sam Whitfield"

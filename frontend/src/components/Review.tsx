@@ -255,10 +255,12 @@ interface ReviewFormProps {
   evaluation: Evaluation;
   rules: Rule[];
   onSaved: () => void;
+  /** Where the decision goes; the review queue's endpoint unless given. */
+  submit?: (review: NewReview) => Promise<Review>;
 }
 
 /** Approve the proposal, or choose the correct outcome with a reason. */
-export function ReviewForm({ evaluation, rules, onSaved }: ReviewFormProps) {
+export function ReviewForm({ evaluation, rules, onSaved, submit }: ReviewFormProps) {
   const [reviewer, setReviewer] = useState(readReviewer);
   const [note, setNote] = useState("");
   const [tier, setTier] = useState<(typeof TIERS)[number]>("none");
@@ -284,7 +286,7 @@ export function ReviewForm({ evaluation, rules, onSaved }: ReviewFormProps) {
     }
 
     try {
-      await api.review(evaluation.id, review);
+      await (submit ? submit(review) : api.review(evaluation.id, review));
       setNote("");
       onSaved();
     } catch (reason) {

@@ -11,6 +11,7 @@ from kangaroo.api.schemas import (
     VoiceSessionRequest,
 )
 from kangaroo.api.services import ServicesDep
+from kangaroo.live.approvers import load_approvers, spoken_names
 from kangaroo.review import ReviewError, same_person
 from kangaroo.voice import (
     VoiceConfig,
@@ -56,15 +57,26 @@ async def start_session(
             status.HTTP_409_CONFLICT, "This run isn't waiting for a spoken approval."
         )
 
-    if any(same_person(body.approver, p) for p in evaluation.proposers):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"{body.approver} proposed this action and can't approve it.",
+    candidates = body.approvers or [body.approver]
+    approvers = await load_approvers(svc.repo, evaluation)
+    allowed = approvers.among(candidates)
+
+    if not allowed:
+        named = [c for c in candidates if c.strip()]
+        proposer = next(
+            (c for c in named if any(same_person(c, p) for p in evaluation.proposers)), None
         )
+
+        if len(named) == 1 and proposer:
+            detail = f"{proposer} proposed this action and can't approve it."
+        else:
+            detail = f"No one here can approve this. It needs {approvers.rule}."
+
+        raise HTTPException(status.HTTP_409_CONFLICT, detail)
 
     stored = await svc.repo.get_case(evaluation.case_id)
     candidate = stored.case.content.candidate_action if stored else ""
-    token = config.tokens.mint(evaluation.id, body.approver, config.token_seconds)
+    token = config.tokens.mint(evaluation.id, allowed, config.token_seconds)
 
     try:
         url = await signed_url(config)
@@ -73,7 +85,7 @@ async def start_session(
 
     return VoiceSession(
         signed_url=url,
-        dynamic_variables=spoken_variables(evaluation, candidate, body.approver, token),
+        dynamic_variables=spoken_variables(evaluation, candidate, spoken_names(allowed), token),
     )
 
 
@@ -88,9 +100,21 @@ async def submit_decision(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing or wrong voice secret.")
 
     try:
-        evaluation_id, approver = config.tokens.verify(body.session_token)
+        evaluation_id, allowed = config.tokens.verify(body.session_token)
     except VoiceTokenError as error:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(error)) from error
+
+    if len(allowed) == 1:
+        approver = allowed[0]
+    else:
+        # Several could decide; the agent asked who is, and only they count.
+        approver = next((a for a in allowed if same_person(a, body.approver)), "")
+
+        if not approver:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Ask which of {spoken_names(allowed)} is deciding, and pass their name.",
+            )
 
     try:
         if body.decision == "approve":

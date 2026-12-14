@@ -27,117 +27,97 @@ declare global {
   }
 }
 
-export interface Mic {
+export interface PushToTalk {
   /** False in browsers without speech recognition (Firefox). */
   supported: boolean;
-  listening: boolean;
+  /** Who is holding the talk button, if anyone. */
+  talking: string | null;
+  /** True from a press until the last words after the release are in. */
+  busy: boolean;
   /** What is being said right now, before it settles into a line. */
   interim: string;
   error: string;
-  start: () => void;
-  stop: () => void;
+  press: (speaker: string) => void;
+  release: () => void;
 }
 
 const NO_MIC =
   "Microphone access was blocked. Allow it for this page in the browser's address bar.";
 
 /**
- * Browser speech recognition, one finished phrase at a time. It stops while `paused` (for
- * example during a spoken approval, so the approver's answer isn't taken as meeting speech)
- * and picks up again afterwards.
+ * Push to talk on one shared laptop: each press starts a recognizer for one speaker, so every
+ * finished phrase is credited to whoever held the button, even if it settles after the
+ * release. A new press waits until the previous speaker's last words are in.
  */
-export function useMic(onFinal: (text: string) => void, paused: boolean): Mic {
+export function usePushToTalk(onFinal: (speaker: string, text: string) => void): PushToTalk {
   const Recognition = window.webkitSpeechRecognition;
-  const [listening, setListening] = useState(false);
+  const [talking, setTalking] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [interim, setInterim] = useState("");
   const [error, setError] = useState("");
-  const wanted = useRef(false);
-  const pausedRef = useRef(paused);
   const recognizer = useRef<Recognizer | null>(null);
   const finished = useRef(onFinal);
   finished.current = onFinal;
-  pausedRef.current = paused;
 
-  const open = useCallback(() => {
-    if (!Recognition || recognizer.current) {
-      return;
-    }
+  const press = useCallback(
+    (speaker: string) => {
+      if (!Recognition || recognizer.current) {
+        return;
+      }
 
-    const next = new Recognition();
-    next.continuous = true;
-    next.interimResults = true;
-    next.lang = "en-US";
+      const next = new Recognition();
+      next.continuous = true;
+      next.interimResults = true;
+      next.lang = "en-US";
 
-    next.onresult = (event) => {
-      let partial = "";
+      next.onresult = (event) => {
+        let partial = "";
 
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        const result = event.results[index];
-        const text = result?.[0]?.transcript ?? "";
+        for (let index = event.resultIndex; index < event.results.length; index += 1) {
+          const result = event.results[index];
+          const text = result?.[0]?.transcript ?? "";
 
-        if (result?.isFinal) {
-          if (text.trim()) {
-            finished.current(text.trim());
+          if (result?.isFinal) {
+            if (text.trim()) {
+              finished.current(speaker, text.trim());
+            }
+          } else {
+            partial += text;
           }
-        } else {
-          partial += text;
         }
-      }
 
-      setInterim(partial);
-    };
+        setInterim(partial);
+      };
 
-    next.onerror = (event) => {
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        wanted.current = false;
-        setError(NO_MIC);
-      }
-    };
+      next.onerror = (event) => {
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          setError(NO_MIC);
+        }
+      };
 
-    next.onend = () => {
-      recognizer.current = null;
-      setInterim("");
+      next.onend = () => {
+        recognizer.current = null;
+        setTalking(null);
+        setBusy(false);
+        setInterim("");
+      };
 
-      // Browsers end a session after a pause in speech; keep going while we're wanted.
-      if (wanted.current && !pausedRef.current) {
-        open();
-      } else {
-        setListening(false);
-      }
-    };
-
-    recognizer.current = next;
-    next.start();
-    setListening(true);
-  }, [Recognition]);
-
-  const start = useCallback(() => {
-    setError("");
-    wanted.current = true;
-    open();
-  }, [open]);
-
-  const stop = useCallback(() => {
-    wanted.current = false;
-    recognizer.current?.stop();
-    setListening(false);
-  }, []);
-
-  useEffect(() => {
-    if (paused) {
-      recognizer.current?.stop();
-    } else if (wanted.current) {
-      open();
-    }
-  }, [paused, open]);
-
-  useEffect(
-    () => () => {
-      wanted.current = false;
-      recognizer.current?.stop();
+      setError("");
+      recognizer.current = next;
+      next.start();
+      setTalking(speaker);
+      setBusy(true);
     },
-    [],
+    [Recognition],
   );
 
-  return { supported: Recognition !== undefined, listening, interim, error, start, stop };
+  const release = useCallback(() => {
+    // Stopping (not aborting) lets the words still being heard settle into a final line.
+    recognizer.current?.stop();
+    setTalking(null);
+  }, []);
+
+  useEffect(() => () => recognizer.current?.stop(), []);
+
+  return { supported: Recognition !== undefined, talking, busy, interim, error, press, release };
 }
