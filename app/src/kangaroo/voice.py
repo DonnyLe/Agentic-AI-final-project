@@ -1,8 +1,10 @@
 """Voice approvals: an ElevenLabs agent in the approver's browser asks for a decision.
 
 The page asks `/api/voice/session` for a signed ElevenLabs URL plus a session token. The
-token names ONE run and ONE approver and is signed and short-lived. The agent hands it back
-to `/api/voice/decision` (a webhook tool), so the model never chooses which run to decide.
+token names ONE run and the people who may decide it (by the policy's tier table, never a
+proposer), and is signed and short-lived. With several, the agent asks who is deciding. The
+agent hands it back to `/api/voice/decision` (a webhook tool), so the model never chooses
+which run to decide.
 """
 
 import base64
@@ -43,13 +45,13 @@ class VoiceTokens:
     def _sign(self, payload: str) -> str:
         return hmac.new(self._key, payload.encode(), hashlib.sha256).hexdigest()
 
-    def mint(self, evaluation_id: uuid.UUID, approver: str, ttl_seconds: int) -> str:
-        claims = {"e": str(evaluation_id), "a": approver, "x": int(time.time()) + ttl_seconds}
+    def mint(self, evaluation_id: uuid.UUID, approvers: list[str], ttl_seconds: int) -> str:
+        claims = {"e": str(evaluation_id), "a": approvers, "x": int(time.time()) + ttl_seconds}
         payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode()
 
         return f"{payload}.{self._sign(payload)}"
 
-    def verify(self, token: str) -> tuple[uuid.UUID, str]:
+    def verify(self, token: str) -> tuple[uuid.UUID, list[str]]:
         payload, _, signature = token.partition(".")
 
         expected = self._sign(payload).encode()
@@ -60,15 +62,18 @@ class VoiceTokens:
         try:
             claims = json.loads(base64.urlsafe_b64decode(payload))
             evaluation_id = uuid.UUID(claims["e"])
-            approver = str(claims["a"])
+            approvers = [str(name) for name in claims["a"]]
             expires = int(claims["x"])
         except (ValueError, KeyError, TypeError) as error:
             raise VoiceTokenError("Invalid session token.") from error
 
+        if not approvers:
+            raise VoiceTokenError("Invalid session token.")
+
         if expires < time.time():
             raise VoiceTokenError("The session token expired.")
 
-        return evaluation_id, approver
+        return evaluation_id, approvers
 
 
 @dataclass(frozen=True)
@@ -135,6 +140,7 @@ def can_use_voice(evaluation: EvaluationRecord) -> bool:
 def spoken_variables(
     evaluation: EvaluationRecord, candidate_action: str, approver: str, token: str
 ) -> dict[str, str]:
+    """`approver` is one name, or several joined as "Tom or Priya"."""
     """What the agent says, kept short because spoken characters cost credits."""
     action = evaluation.proposed_action
     result = "No policy problem found." if evaluation.label == "none" else evaluation.rationale

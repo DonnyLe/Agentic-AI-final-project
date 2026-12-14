@@ -18,6 +18,13 @@ from kangaroo.ai.agents.runner import CaseNotFoundError, RunService
 from kangaroo.ai.llm import ModelProvider
 from kangaroo.db.records import EvaluationRecord, StoredCase
 from kangaroo.db.repository import Repository
+from kangaroo.live.board import (
+    BLANK_BOARD_ID,
+    Participant,
+    blank_case,
+    board_evidence,
+    filed_tickets,
+)
 from kangaroo.live.detector import detect_actions
 from kangaroo.live.source import QueueSource, ReplaySource, TranscriptSource
 from kangaroo.models.case import Case, Segment
@@ -75,6 +82,10 @@ class MeetingService:
         self._meetings: dict[str, MeetingState] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._live: dict[str, QueueSource] = {}
+        # The runs each meeting started, for the tickets they filed (blank boards).
+        self._runs: dict[str, list[uuid.UUID]] = {}
+        # Who is at the laptop of each live meeting, with their roles.
+        self._people: dict[str, list[Participant]] = {}
         # Picking a case ID and saving the case must not interleave between meetings.
         self._case_lock = asyncio.Lock()
 
@@ -90,15 +101,26 @@ class MeetingService:
 
         return self.start(stored, source)
 
-    async def start_live(self, evidence_case_id: str) -> str:
+    async def start_live(
+        self, evidence_case_id: str | None = None, participants: Sequence[Participant] = ()
+    ) -> str:
         """A meeting fed by `push`. The roster and tickets come from a stored case, standing
-        in for the team's systems; the date and type describe the live meeting."""
+        in for the team's systems, or with no case from a blank board that fills up with
+        the tickets filed during the meeting. The date and type describe the live meeting."""
+        meeting_id = uuid.uuid4().hex[:12]
+        self._people[meeting_id] = list(participants)
+
+        if evidence_case_id is None:
+            source = QueueSource()
+            self._live[meeting_id] = source
+
+            return self.start(blank_case(meeting_id), source, meeting_id)
+
         stored = await self.repo.get_case(evidence_case_id)
 
         if stored is None:
             raise CaseNotFoundError(evidence_case_id)
 
-        meeting_id = uuid.uuid4().hex[:12]
         today = date.today()
         content = stored.case.content.model_copy(
             update={
@@ -118,6 +140,11 @@ class MeetingService:
 
     def push(self, meeting_id: str, speaker: str, text: str) -> Segment:
         return self._open_source(meeting_id).add(speaker, text)
+
+    def set_participants(self, meeting_id: str, participants: Sequence[Participant]) -> None:
+        """People join or change role mid-meeting; later detections use the new list."""
+        self._open_source(meeting_id)
+        self._people[meeting_id] = list(participants)
 
     def end(self, meeting_id: str) -> None:
         self._open_source(meeting_id).close()
@@ -148,6 +175,8 @@ class MeetingService:
             evicted = next(iter(self._meetings))
             del self._meetings[evicted]
             self._live.pop(evicted, None)
+            self._runs.pop(evicted, None)
+            self._people.pop(evicted, None)
 
         task = asyncio.create_task(self._run(meeting, stored, source))
         self._tasks.add(task)
@@ -157,6 +186,18 @@ class MeetingService:
 
     def get(self, meeting_id: str) -> MeetingState | None:
         return self._meetings.get(meeting_id)
+
+    def has_run(self, meeting_id: str, evaluation_id: uuid.UUID) -> bool:
+        return evaluation_id in self._runs.get(meeting_id, [])
+
+    async def board(self, meeting_id: str) -> list[dict[str, JsonValue]]:
+        """Tickets filed by this meeting's approved runs, oldest first."""
+        tickets: list[dict[str, JsonValue]] = []
+
+        for evaluation_id in self._runs.get(meeting_id, []):
+            tickets.extend(filed_tickets(await self.repo.list_actions(evaluation_id)))
+
+        return tickets
 
     async def wait_all(self) -> None:
         while self._tasks:
@@ -179,6 +220,9 @@ class MeetingService:
         known: list[str] = []
         watchers: list[asyncio.Task[None]] = []
         since_detection = 0
+        # One detection pass at a time, in the background: a slow or rate-limited model must
+        # never hold up the transcript. Lines heard meanwhile go to the next pass.
+        detecting: asyncio.Task[None] | None = None
 
         try:
             async for segment in source.segments():
@@ -186,9 +230,14 @@ class MeetingService:
                 since_detection += 1
                 self._emit(meeting, "segment", **segment.model_dump())
 
-                if since_detection >= self.detect_every:
+                if since_detection >= self.detect_every and (detecting is None or detecting.done()):
                     since_detection = 0
-                    await self._detect_safely(meeting, stored, heard, known, watchers)
+                    detecting = asyncio.create_task(
+                        self._detect_safely(meeting, stored, list(heard), known, watchers)
+                    )
+
+            if detecting is not None:
+                await detecting
 
             if since_detection:
                 await self._detect_safely(meeting, stored, heard, known, watchers)
@@ -197,11 +246,11 @@ class MeetingService:
             meeting.status = "done"
             self._emit(meeting, "done")
         except asyncio.CancelledError:
-            self._cancel(watchers)
+            self._cancel([detecting, *watchers] if detecting else watchers)
             raise
         except Exception as error:
             logger.exception("meeting %s failed", meeting.id)
-            self._cancel(watchers)
+            self._cancel([detecting, *watchers] if detecting else watchers)
             meeting.status = "failed"
             self._emit(meeting, "failed", message=f"{type(error).__name__}: {error}")
 
@@ -238,9 +287,17 @@ class MeetingService:
         for found in await detect_actions(self.models, recent, known):
             action = found.candidate_action
             known.append(action)
-            content = stored.case.content.model_copy(
-                update={"segments": recent, "candidate_action": action}
-            )
+            update: dict[str, object] = {"segments": recent, "candidate_action": action}
+
+            if stored.case.id == BLANK_BOARD_ID:
+                update["evidence"] = board_evidence(
+                    self._people.get(meeting.id, []),
+                    heard,
+                    await self.board(meeting.id),
+                    action,
+                )
+
+            content = stored.case.content.model_copy(update=update)
 
             async with self._case_lock:
                 case = Case(id=await self.repo.next_custom_case_id(), content=content)
@@ -249,6 +306,7 @@ class MeetingService:
             self._emit(meeting, "detected", case_id=case.id, action=action)
 
             evaluation_id = await self.runs.start(case.id, queue=True)
+            self._runs.setdefault(meeting.id, []).append(evaluation_id)
             self._emit(
                 meeting,
                 "checking",

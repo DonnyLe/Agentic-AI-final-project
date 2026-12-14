@@ -26,7 +26,7 @@ class ReplaySource:
             yield segment
 
 
-def _speaker_id(speaker: str) -> str:
+def speaker_id(speaker: str) -> str:
     slug = "-".join("".join(c if c.isalnum() else " " for c in speaker.lower()).split())
 
     return slug or "speaker"
@@ -47,7 +47,7 @@ class QueueSource:
         self._count += 1
         segment = Segment(
             segment_id=f"s{self._count}",
-            speaker_id=_speaker_id(speaker),
+            speaker_id=speaker_id(speaker),
             speaker=speaker,
             text=text,
         )

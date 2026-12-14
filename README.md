@@ -103,16 +103,38 @@ The scoring script is the only code that reads the labels.
 
 ## Meeting room and voice approvals
 
-The **Meeting room** screen replays a recorded meeting line by line. Kangaroo detects actions
-people propose (`KANGAROO_MODEL_DETECTOR`), runs each through the usual graph, and asks the
-right person to approve with the same card as the review queue, or by voice.
+The **Meeting room** screen replays a recorded meeting line by line, or runs a live one. Kangaroo
+detects actions people propose (`KANGAROO_MODEL_DETECTOR`), runs each through the usual graph,
+and asks the right person to approve with the same card as the review queue, or by voice.
+
+A live meeting runs on one shared laptop: each person has a push-to-talk button (or holds their
+number key), and what they say while holding it is credited to them. It starts from a **blank
+board** by default: no tickets, and the team is whoever has spoken. Tickets approved during the
+meeting land on the board (`GET /api/meetings/{id}/board`), so a later proposal sees them as
+possible duplicates. Pick a stored case instead to borrow its roster and tickets.
+
+Each person at the laptop picks a role (and optionally a component they own), and the blank
+board's roster comes from those. The meeting room then names who may decide each prompt by the
+policy's tier table, in code, with no extra model calls: an engineer for a ticket (T2), a
+required attendee for a hold (T3), the component's owner for a code change (T4), never a
+proposer. Card decisions go through `POST /api/meetings/{id}/runs/{run}/decision`, which refuses
+anyone else; voice sessions only include eligible people.
+
+With **Ask out loud at pauses** on, Kangaroo waits until nobody has held a talk button for 3
+seconds, then starts the voice call itself and puts the prompt to everyone at the laptop who may
+decide it, one prompt at a time. Whoever answers holds their name button during the call (it
+doesn't transcribe then), so nobody has to say their name.
 
 Voice runs an ElevenLabs agent in the approver's browser. Set `ELEVENLABS_API_KEY` (read access
 to ElevenAgents is enough), `ELEVENLABS_AGENT_ID` and `ELEVENLABS_WEBHOOK_SECRET`; without all
-three the voice button is off and the card still works. The agent's `submit_decision` webhook
-tool must POST to `<your public URL>/api/voice/decision` with the secret in `X-Voice-Secret`,
-and the agent needs the dynamic variables `approver_name`, `proposer`, `action`, `summary`
-and `session_token`, which `POST /api/voice/session` returns.
+three the voice button is off and the card still works. The agent records a decision with its
+`record_decision` **client tool** (`decision`: approve or reject, `reason`), which runs in the
+meeting page: the page records it through the meeting decision endpoint under whoever held their
+name button (or the only eligible person), and tells the agent whether it was recorded. Nothing
+calls back into the server from ElevenLabs, so this works locally too. The agent needs the
+dynamic variables `approver_name`, `proposer`, `action` and `summary`, which
+`POST /api/voice/session` returns. The older `submit_decision` webhook
+(`/api/voice/decision`, secret in `X-Voice-Secret`) still works but is no longer attached.
 
 ## Tests and checks
 

@@ -12,6 +12,7 @@ from kangaroo.db.records import (
     ReviewRecord,
     TraceRecord,
 )
+from kangaroo.live.board import Participant
 from kangaroo.models.case import CaseContent
 from kangaroo.policy import Rule
 
@@ -64,7 +65,12 @@ class PolicyView(BaseModel):
 
 class VoiceSessionRequest(BaseModel):
     evaluation_id: uuid.UUID
-    approver: str = Field(min_length=1, max_length=128)
+    # Who might answer: one approver, or (auto-ask) everyone at the laptop. Only those the
+    # policy lets decide this run end up in the session.
+    approver: str = Field(default="", max_length=128)
+    approvers: list[Annotated[str, StringConstraints(max_length=128)]] = Field(
+        default_factory=list, max_length=20
+    )
 
 
 class VoiceSession(BaseModel):
@@ -79,6 +85,8 @@ class VoiceDecision(BaseModel):
     session_token: str
     decision: ReviewChoice
     reason: str = Field(default="", max_length=2000)
+    # Who is deciding, when the session named several people.
+    approver: str = Field(default="", max_length=128)
 
 
 class VoiceDecisionResult(BaseModel):
@@ -98,8 +106,11 @@ class MeetingStarted(BaseModel):
 
 
 class StartLiveMeeting(BaseModel):
-    # A stored case whose roster and tickets stand in for the team's systems.
-    evidence_case_id: str
+    # A stored case whose roster and tickets stand in for the team's systems. None starts
+    # from a blank ticket board.
+    evidence_case_id: str | None = None
+    # Who is at the laptop, with their roles; a blank board's roster comes from them.
+    participants: list[Participant] = Field(default_factory=list, max_length=20)
 
 
 class NewSegment(BaseModel):
