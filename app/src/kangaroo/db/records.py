@@ -1,4 +1,25 @@
-"""Plain pydantic records the repository returns (no ORM objects leak out)."""
+"""Plain pydantic records the repository returns (no ORM objects leak out).
+
+Architecture
+------------
+    db/tables.py *Row --(model_validate(from_attributes))--> record   in db/postgres.py
+    Python dicts/lists --(constructed directly)-----------> record   in db/memory.py
+
+    Record            returned by                          read by
+    CaseSummary       list_cases()                         [api/routes/cases.py]
+    StoredCase        get_case()   (Case + GoldenLabel)    [ai/agents/runner.py], [live/],
+                                                           [api/routes/cases.py]
+    EvaluationRecord  get_evaluation(), list_evaluations() [review.py], [live/], [voice.py],
+                                                           [api/routes/runs.py],
+                                                           [api/schemas.py]
+    TraceRecord       list_trace()  (seq + TraceEvent)     [api/schemas.py]
+    ReviewRecord      add_review(), list_reviews()         [review.py], [api/routes/],
+                                                           [api/schemas.py]
+    ActionRecord      add_action(), list_actions()         [review.py], [live/board.py],
+                                                           [api/schemas.py]
+
+    decision_fields(Decision, ...) --(JSON dict)--> complete_evaluation() in both repositories
+"""
 
 import uuid
 from datetime import datetime

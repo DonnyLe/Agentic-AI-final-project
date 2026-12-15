@@ -9,6 +9,22 @@ requirements quoted in our F2 document plus internal consistency:
 
 Usage: python3 data/scripts/check_corpus.py [dir]   (dir defaults to data/)
 Exit code 1 if any ERROR; WARN lines are things to resolve before submission.
+
+Architecture
+------------
+    __main__ --> check(dir) --(list of Problem)--> report() --> exit code 0/1
+                    |
+                    +--> missing_files()               (any missing: stop here)
+                    +--> load_corpus()                  corpus.jsonl
+                    +--> check_cases() --> check_case(), check_case_labels()
+                    +--> check_counts()                 (prints the corpus summary)
+                    +--> check_golden()                 golden.csv
+                    |        +--> check_golden_ids()
+                    |        +--> check_golden_labels() --> normalize(), cohen_kappa()
+                    +--> check_packet()                 labeling_packet_for_labelers.jsonl
+                    +--> check_readme()                 README.md
+
+    Every check builds its findings with error() / warning() (Problem tuples).
 """
 import csv
 import json

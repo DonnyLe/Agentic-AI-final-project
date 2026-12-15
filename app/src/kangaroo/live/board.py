@@ -1,5 +1,21 @@
 """A blank ticket board for live meetings: it starts empty and fills with the tickets
-approved during the meeting, so a later proposal can find them as duplicates."""
+approved during the meeting, so a later proposal can find them as duplicates.
+
+Architecture
+------------
+    [live/meetings.py: MeetingService]
+       |
+       +--> blank_case() --> live_fields()       start_live() with no evidence case
+       +--> live_fields()                        _as_live(): a stored case, held today
+       +--> filed_tickets() --> filed_ticket()   board(): FILE_TICKET ActionRecords -> Ticket
+       +--> board_evidence()                     _save_case() on the blank board
+               |
+               +--> roster_of() --> source.speaker_id()   (declared + heard people)
+               +--> words() [ai/tools/evidence.py]   keyword overlap with tickets
+                                                     --> duplicate_search
+
+    Participant is also the request shape in [api/schemas.py] / [api/routes/meetings.py].
+"""
 
 from collections.abc import Sequence
 from datetime import date

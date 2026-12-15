@@ -1,4 +1,22 @@
-"""The Meeting-to-Action Policy, parsed from data/policy.md."""
+"""The Meeting-to-Action Policy, parsed from data/policy.md.
+
+Architecture
+------------
+    [app.py, evaluation/run.py, evaluation/learning.py]
+              |
+              v
+    load_policy(POLICY_PATH)  (lru_cache)  --> reads data/policy.md
+              |
+              v
+    parse_policy(markdown) --- each line ---+--> _VERSION_RE --> version
+              |                             +--> _RULE_RE    --> Rule
+              |                             +--> _TIER_RE    --> TierInfo
+              v                             (ValueError if any of the three is missing)
+    Policy(version, rules, tiers, text)
+        passed to build_graph() [ai/agents], ReviewService [review.py], Services.policy
+        rules_for(tier) <-- prompts.rules_text() [ai/agents/prompts.py]
+        served as a PolicyView by GET /api/policy [api/routes/policy.py]
+"""
 
 import re
 from functools import lru_cache

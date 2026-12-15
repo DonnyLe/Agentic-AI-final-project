@@ -3,6 +3,30 @@
 When a run finishes, its decision is saved as a precedent. Decisions that need no
 reviewer (T1 notes, refusal logs) run their action at once; everything else waits
 in the reviewer's queue.
+
+Architecture
+------------
+    [api/routes/runs.py, live/meetings.py]                    [app.py on shutdown]
+            |                                                          |
+            v                                                          v
+    RunService.start() --> repo.get_case(), repo.create_evaluation()   wait_all()
+            |
+            v
+    _spawn() --(asyncio task)--> _run()   (waits for a free semaphore slot)
+                                   |
+                                   +--> graph.stream_run() --> [LangGraph]
+                                   +--> repo.append_trace()     each TraceEvent
+                                   +--> repo.fail_evaluation()  if the run crashes
+                                   +--> _finish()               on the RunOutcome
+                                          |
+                                          +--> _save_precedent()
+                                          |       +--> PrecedentIndex.embed()  (if needed)
+                                          |       +--> repo.add_precedent()
+                                          +--> review.execute()   (review not required)
+                                          +--> matches_golden()
+                                          +--> repo.complete_evaluation()
+
+    repo = [db/repository.Repository]: Postgres in production, in-memory in tests
 """
 
 import asyncio

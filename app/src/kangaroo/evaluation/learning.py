@@ -20,6 +20,43 @@ own label. Only the simulated reviewer reads the seeded labels; the agents see a
 `id` and `content` as always, and past decisions only through precedent search.
 
 Both commands resume: `build` skips cases already in the memory and `test` skips saved rows.
+
+Architecture
+------------
+    [mise eval:learning:build|test] python -m kangaroo.evaluation.learning build|test
+            |
+            v
+    cli() --> parse_condition() (validates --conditions) --> main()
+                |
+                +--> embed_seeds(): data.load_seed_precedents()
+                |        --> embedder.embed() --> [Workers AI]
+                |
+                +-- build --> load_reviewer_keys() <-- [data/corpus.jsonl]  (seeded labels)
+                |             memory_pool()   (corpus - golden - seeds, shuffled)
+                |             build_memory()
+                |               +--> read_memory() <-- [memory.jsonl]   (resume)
+                |               +--> condition_store("reviewed:all") --> PrecedentIndex
+                |               |        --> graph.build_graph()
+                |               +--> per batch: timed_run() --> run.run_outcome() --> [LLM]
+                |               +--> outage()?  not saved; the next build retries it
+                |               +--> _entry() --> review() --(MemoryEntry)--> append_memory()
+                |               |                                         --> [memory.jsonl]
+                |               +--> store.add_precedent(entry.precedent(reviewed=True))
+                |
+                +-- test ---> read_memory() <-- [memory.jsonl]
+                |             run_conditions()
+                |               +--> per condition: parse_condition() --> condition_store()
+                |               |        --> PrecedentIndex --> graph.build_graph()
+                |               +--> read_learning_rows() <-- [results.csv]   (resume)
+                |               +--> _warn_stale(), pending()
+                |               +--> per run: timed_run() --> learning_row()
+                |                        --(LearningRow)--> write_learning_rows()
+                |                                               --> [results.csv]
+                |
+                +--> _write_meta() --> run.commit_label() --> [run_meta.json]
+
+    Files live in eval/learning/ (or --dir). learning_score.py reads them back through
+    read_memory(), read_learning_rows() and META_PATH.
 """
 
 import argparse

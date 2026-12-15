@@ -1,4 +1,27 @@
-"""Chat models per role, and structured output that tolerates sloppy models."""
+"""Chat models per role, and structured output that tolerates sloppy models.
+
+Architecture
+------------
+    [app.py, evaluation/*] --(Settings)--> OpenAICompatibleModels()
+                                           (one ChatOpenAI per Role, one shared rate limiter)
+
+    [ai/agents/*, live/detector.py, evaluation/run.py]
+            |
+            v
+    OpenAICompatibleModels.for_role(role) --> [ChatOpenAI] --> [LLM endpoint]
+
+    [ai/agents/*, live/detector.py, evaluation/baseline.py]
+            |
+            v
+    structured_call(model, schema, messages)
+            |
+            +--> with_retries(model.with_structured_output(...)).ainvoke()
+            +--> _parsed(): tool-call result, else parse_json_reply() --> _json_candidates()
+            +--> nothing valid: nudge once, ainvoke() again, _parsed() again
+            +--> still nothing: raise StructuredOutputError  (graph -> needs_review)
+
+    [ai/agents/evidence.py] --> with_retries(model.bind_tools(...))
+"""
 
 import json
 import logging

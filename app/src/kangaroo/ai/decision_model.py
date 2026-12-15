@@ -8,6 +8,18 @@ probabilities instead of generated text. It uses the same noul/choice/score shap
     response = await model.ainvoke({"state": text, "questions": {"t1": Noul(...)}})
 
 Not wired into the graph yet.
+
+Architecture
+------------
+    DecisionModelClient.from_settings(settings)
+        --> model_post_init(): builds the Cloudflare and AsyncCloudflare clients
+
+    invoke()  --> _classify()  --> _client.ai.run()        --> [Workers AI: Clef model]
+    ainvoke() --> _aclassify() --> _async_client.ai.run()  --> [Workers AI: Clef model]
+      (invoke/ainvoke are inherited from [langchain_core.decisions.BaseDecisionModel])
+
+    Both send _body() (1-64 questions, no Box; state via _state_json(), which turns
+    LangChain messages into role/content dicts) and parse the reply as ClassifierResponse.
 """
 
 from collections.abc import Sequence

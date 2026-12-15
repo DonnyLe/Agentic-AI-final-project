@@ -1,4 +1,15 @@
-"""Prompt pieces every agent shares. Case data is always marked as untrusted."""
+"""Prompt pieces every agent shares. Case data is always marked as untrusted.
+
+Architecture
+------------
+    [intake.py]               --> render_case(), tiers_text() --> policy.tiers
+    [supervisor.py]           --> render_case(), rules_text() --> Policy.rules_for(tier)
+                                  EVIDENCE_TASKS
+    [adjudicator.py]          --> render_case(), rules_text(), EVIDENCE_TASKS
+    [evidence.py]             --> render_case()
+    [evaluation/baseline.py]  --> render_case()
+    [action.py, live/detector.py] use only UNTRUSTED; every prompt above appends it too.
+"""
 
 from kangaroo.models.case import Case, Tier
 from kangaroo.policy import Policy

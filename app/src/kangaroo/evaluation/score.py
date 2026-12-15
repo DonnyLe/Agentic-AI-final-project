@@ -4,6 +4,29 @@ A run is correct when its tier and set of rules both match the final label.
 Ambiguous cases (corpus `ambiguous`) are left out of Table 2 and the first three
 rows of Table 1, and only count in the ambiguous row. Runs that failed count as
 incorrect.
+
+Architecture
+------------
+    [mise eval:score] python -m kangaroo.evaluation.score
+            |
+            v
+    main()
+      +--> data.load_golden_labels()  <-- [data/golden.csv, data/corpus.jsonl]
+      +--> load_tags()                <-- [data/corpus.jsonl]  (ambiguous, injection)
+      +--> results.read_results()     <-- [eval/results.csv]
+      +--> meta                       <-- [eval/run_meta.json]
+      |
+      +--> Scorer(rows, labels, tags)
+      |      table1()      --> _correct(), _correct_tier(), _lowered(), _held(), ...
+      |      table2()      per-tier precision and recall
+      |      mismatches()  cases with at least one wrong run
+      |        (all built on runs(), label() and correct())
+      |
+      +--> to_markdown() --> _summary() + _tables() + _mismatches() --> _table()
+      |
+      +--> [eval/report.md] and stdout
+
+    learning_score.py reuses CaseTags, load_tags(), fraction() and average().
 """
 
 import argparse

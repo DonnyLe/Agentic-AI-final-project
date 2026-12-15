@@ -2,6 +2,20 @@
 
 Code, not an LLM. If embedding or search fails the run goes on without precedents
 and is flagged; current policy decides the case either way.
+
+Architecture
+------------
+    [graph.py] after_intake() --> make_precedent_search(index) --> precedent_search()
+        |
+        +--> describe_case(case, intake)                 [ai/precedents.py]
+        +--> PrecedentIndex.embed(description)  --> [Workers AI]
+        +--> PrecedentIndex.search(embedding, user_id, exclude_case_ids)
+        |       --> [PrecedentStore: the Postgres repo, or an in-memory one]
+        +--> emit(PRECEDENTS)
+        |    on failure: emit(ERROR) + guards.add_flag(FLAG_PRECEDENTS_UNAVAILABLE)
+        v
+    {"description", "embedding", "precedents"} --> graph: supervisor
+        (runner._save_precedent() reuses the description and embedding)
 """
 
 from kangaroo.ai.agents import guards

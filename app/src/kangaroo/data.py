@@ -3,6 +3,22 @@
 `load_cases` keeps only each case's `id` and `content`, so corpus metadata (seeded
 labels, ambiguity and injection tags) never reaches the agents. Golden labels and
 corpus tags are for seeding the UI and for scoring only.
+
+Architecture
+------------
+    function                   reads (from data/)                        returns
+    load_cases()           <-- read_jsonl(corpus.jsonl)              --> list[Case] (id+content)
+    load_golden_labels()   <-- golden.csv + read_jsonl(corpus.jsonl) --> list[GoldenLabel]
+                               (corpus target_tier becomes action_tier)
+    golden_case_ids()      <-- golden.csv, case_id column only       --> list[str]
+    load_seed_precedents() <-- read_jsonl(precedents_seed.jsonl)     --> list[Precedent]
+                               (source="seed")
+
+    callers: [seed.py] load_cases(), load_golden_labels(), load_seed_precedents()
+             [evaluation/run.py, evaluation/learning.py] golden_case_ids(), load_cases(),
+                 load_seed_precedents()
+             [evaluation/score.py, evaluation/learning_score.py] load_golden_labels(),
+                 read_jsonl()
 """
 
 import csv

@@ -1,4 +1,27 @@
-"""Run routes: start runs and batches, stream traces, list and review evaluations."""
+"""Run routes: start runs and batches, stream traces, list and review evaluations.
+
+Architecture
+------------
+    [app.py] mounts router under /api (require_token); handlers get svc via ServicesDep
+    and, where marked (u), the X-User-Id user via UserIdDep [api/user.py].
+
+    POST /runs (u)        start_run() ----------> svc.runs.start(case_id, user_id)
+                                                    404 CaseNotFoundError, 429 TooManyRunsError
+    POST /batch-eval (u)  start_batch() --------> svc.repo.get_case() per id (404 if any
+                                                    missing) --> svc.runs.start(queue=True)
+    GET  /runs/{id}       get_run() ------------> svc.repo.get_evaluation(), list_trace(),
+                                                    list_reviews(), list_actions()
+    GET  /runs/{id}/events  run_events() --> events() SSE loop, every SSE_POLL_SECONDS:
+                              repo.get_evaluation() --> repo.list_trace(after_seq)
+                              --> "trace" events --> "done" once status != "running"
+    GET  /evaluations     list_evaluations() ---> svc.repo.list_evaluations()
+    GET  /precedents (u)  list_precedents() ----> svc.repo.list_precedents(user_id)
+    POST /evaluations/{id}/reviewer-decision
+                          add_review() ---------> svc.reviews.approve() | .reject()
+                                                    [review.py]; ReviewError --> 409
+
+    svc.runs = RunService [ai/agents/runner.py]; svc.repo = Repository --> [Postgres]
+"""
 
 import asyncio
 import uuid

@@ -1,4 +1,31 @@
-"""FastAPI application: JSON API under /api, plus the built React app."""
+"""FastAPI application: JSON API under /api, plus the built React app.
+
+Architecture
+------------
+    module import --> setup_logging() [config.py], then app = create_app()
+
+    create_app()
+      +--> FastAPI(lifespan=_lifespan(services, settings))
+      +--> app.state.access_token, app.state.voice = VoiceConfig.from_settings() [voice.py]
+      +--> _add_docs()          GET /docs  (Scalar API reference)
+      +--> health()             GET /api/health
+      +--> include_router()     cases, runs, policy, voice, meetings  [api/routes/*]
+      |                         under /api, each guarded by require_token() [api/middlewares]
+      +--> _mount_frontend()    /assets + GET /{path} spa() --> frontend/dist/index.html
+
+    lifespan() startup: app.state.services = injected Services or production_services()
+        production_services()
+          +--> load_policy()                        [policy.py]
+          +--> OpenAICompatibleModels(settings)     [ai/llm.py]
+          +--> PostgresRepository(make_engine())    [db/postgres.py] --> [Postgres]
+          +--> CloudflareEmbedder.from_settings()   [ai/embeddings.py] (None: no precedents)
+          +--> PrecedentIndex(embedder, repo)       [ai/precedents.py]
+          +--> RunService(repo, build_graph(models, policy, precedents), ...)  [ai/agents]
+          +--> ReviewService(repo, policy)          [review.py]
+          +--> MeetingService(repo, runs, models)   [live/meetings.py]
+          +--> Services(...)                        [api/services.py]
+    lifespan() shutdown: meetings.shutdown() --> runs.wait_all() --> repo.close()
+"""
 
 import logging
 from collections.abc import AsyncGenerator

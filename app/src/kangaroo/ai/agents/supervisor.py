@@ -1,4 +1,25 @@
-"""Supervisor agent: picks the next step (gather evidence, adjudicate or escalate)."""
+"""Supervisor agent: picks the next step (gather evidence, adjudicate or escalate).
+
+Architecture
+------------
+    [graph.py] build_graph()
+        |
+        +--> make_supervisor() --> supervisor()   (wrapped by state.guarded)
+        |       |
+        |       +--> supervisor_messages() --> prompts.render_case(), prompts.rules_text()
+        |       |       +--> _asked_text()   (the adjudicator's EvidenceRequest, if any)
+        |       +--> structured_call() --(SupervisorDecision)--> [LLM, Role.SUPERVISOR]
+        |       +--> _enforce_limits()   gather at max_rounds --> escalate (+ flag);
+        |       |                        gather with no tasks --> adjudicate
+        |       +--> guards.add_flag(), state.emit(ROUTE)
+        |       v
+        |    {"supervisor", "flags"} --> graph.after_supervisor()
+        |                                  --> evidence | adjudicator | escalate
+        |
+        +--> make_escalate() --> escalate()
+                +--> guards.needs_review() --> {"decision"} --> END
+                +--> state.emit(DECISION)
+"""
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 

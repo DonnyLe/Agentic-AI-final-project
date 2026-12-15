@@ -1,5 +1,26 @@
 """In-memory repository with PostgresRepository's interface: a fake for tests, and the eval's
-isolated precedent store."""
+isolated precedent store.
+
+Architecture
+------------
+    [tests/conftest.py, tests/fakes.py]   [evaluation/run.py seeded_store()]
+                    |                     [evaluation/learning.py condition_store()]
+                    |                                  |
+                    +----------------+-----------------+
+                                     v
+    InMemoryRepository()   satisfies db/repository.Repository, and ai/precedents.PrecedentStore
+          |                (the eval hands it to PrecedentIndex)
+          |
+          +--> self.cases / golden / evaluations / trace / reviews / actions  (dicts, lists)
+          |       complete_evaluation --> records.decision_fields()
+          |       claim_review --> set_review_status()   (only while still "pending")
+          |       list_cases --> _latest_label()          (label of newest completed run)
+          |
+          +--> self.precedents: list[StoredPrecedent]
+                  search_precedents --> StoredPrecedent.visible_to() + _cosine() --> top N
+                  list_precedents   --> StoredPrecedent.visible_to()   (newest first)
+                  review_precedent / delete_seed_precedents rewrite matching entries
+"""
 
 import math
 import uuid

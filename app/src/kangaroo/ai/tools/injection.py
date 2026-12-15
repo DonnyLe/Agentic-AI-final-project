@@ -1,4 +1,14 @@
-"""Spot text aimed at the agent rather than describing the world."""
+"""Spot text aimed at the agent rather than describing the world.
+
+Architecture
+------------
+    [ai/agents/intake.py] intake()       --(transcript + candidate action)--+
+    [ai/tools/evidence.py] untrusted()   --(evidence as JSON text)----------+
+                                                                            v
+    find_injection(text) --> every _INJECTION_PATTERNS match, +/- 40 chars of context
+        --> intake: a FLAG_POSSIBLE_INJECTION flag
+        --> evidence tools: the "possible_injection" field of each tool result
+"""
 
 import re
 
