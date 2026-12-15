@@ -9,11 +9,7 @@ intake ─► precedent_search ─► supervisor ─┬─ gather ─► evidenc
                                  │                             │
                                  └──── needs_evidence ─────────┘  (once, while rounds remain)
 
-Each node streams TraceEvents through LangGraph's custom stream. A node that
-fails three times in a row ends the run with a `needs_review` decision instead of
-a guess, and so does running out of evidence rounds while evidence is still missing.
-Every loop has a limit in code: evidence rounds (MAX_EVIDENCE_ROUNDS), adjudicator
-evidence requests, tool steps per round, and node retries.
+Every loop has a limit in code, and a failing node or running out of rounds ends in `needs_review`.
 """
 
 from collections.abc import AsyncIterator
@@ -32,7 +28,7 @@ from kangaroo.ai.agents.precedent_search import make_precedent_search
 from kangaroo.ai.agents.state import RunState
 from kangaroo.ai.agents.supervisor import make_escalate, make_supervisor
 from kangaroo.ai.llm import ModelProvider
-from kangaroo.ai.precedents import PrecedentIndex
+from kangaroo.ai.precedents import DEFAULT_USER, PrecedentIndex
 from kangaroo.models.case import Case
 from kangaroo.models.decision import Decision, Verdict
 from kangaroo.models.precedent import Precedent
@@ -109,14 +105,22 @@ def build_graph(
 
 
 async def stream_run(
-    graph: CompiledStateGraph, case: Case, config: RunnableConfig | None = None
+    graph: CompiledStateGraph,
+    case: Case,
+    config: RunnableConfig | None = None,
+    *,
+    user_id: str = DEFAULT_USER,
+    source_case_id: str | None = None,
 ) -> AsyncIterator[TraceEvent | RunOutcome]:
-    """Yield trace events as they happen, then the outcome."""
-    final: RunState | None = None
+    """Yield trace events as they happen, then the outcome.
 
-    async for mode, chunk in graph.astream(
-        RunState(case=case), config=config, stream_mode=["custom", "values"]
-    ):
+    Precedent search uses `user_id`'s memory and skips this case and `source_case_id`.
+    """
+    final: RunState | None = None
+    excluded = [case.id] + ([source_case_id] if source_case_id else [])
+    start = RunState(case=case, user_id=user_id, exclude_case_ids=excluded)
+
+    async for mode, chunk in graph.astream(start, config=config, stream_mode=["custom", "values"]):
         if mode == "custom":
             yield chunk
         else:

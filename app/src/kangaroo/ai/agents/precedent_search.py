@@ -5,7 +5,7 @@ and is flagged; current policy decides the case either way.
 """
 
 from kangaroo.ai.agents import guards
-from kangaroo.ai.agents.state import Node, RunState, Update, add_flag, emit
+from kangaroo.ai.agents.state import Node, RunState, Update, emit
 from kangaroo.ai.precedents import PrecedentIndex, describe_case
 from kangaroo.models.trace import TraceKind
 
@@ -17,7 +17,7 @@ def make_precedent_search(index: PrecedentIndex) -> Node:
 
         try:
             embedding = await index.embed(description)
-            found = await index.search(embedding)
+            found = await index.search(embedding, state.user_id, state.exclude_case_ids)
         except Exception as error:  # noqa: BLE001 - a failed lookup must not stop the case
             emit(
                 "precedents",
@@ -27,7 +27,7 @@ def make_precedent_search(index: PrecedentIndex) -> Node:
 
             return {
                 "description": description,
-                "flags": add_flag(state.flags, guards.FLAG_PRECEDENTS_UNAVAILABLE),
+                "flags": guards.add_flag(state.flags, guards.FLAG_PRECEDENTS_UNAVAILABLE),
             }
 
         emit(

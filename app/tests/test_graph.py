@@ -1,6 +1,5 @@
 """Graph routing tests with scripted models (no network)."""
 
-from corpus import load_cases
 from fakes import DRAFT, FakeEmbedder, ScriptedModels, structured, tool_reply
 from langchain_core.messages import AIMessage, ToolMessage
 
@@ -15,6 +14,7 @@ from kangaroo.ai.agents.guards import (
 from kangaroo.ai.agents.state import MAX_ATTEMPTS
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.config import Role
+from kangaroo.data import load_cases
 from kangaroo.db.memory import InMemoryRepository
 from kangaroo.models.agent_io import (
     AdjudicatorOutput,
@@ -39,6 +39,7 @@ def intake(tier: str, proposers: list[str] | None = None) -> AIMessage:
         IntakeResult(
             action_class=tier,
             action_summary="do the thing",
+            decisive_facts="everyone agreed",
             proposers=proposers or ["Aisha Rahman"],
             cited_segment_ids=[],
         )
@@ -317,6 +318,45 @@ async def test_similar_past_decisions_reach_the_adjudicator() -> None:
     assert "K-045 (corrected by a reviewer" in prompt
     assert "Open duplicate with the same reproduction" in prompt
     assert found[0].payload["precedents"][0]["case_id"] == "K-045"
+
+
+async def test_precedent_search_uses_the_users_memory_and_skips_its_own_case() -> None:
+    store = InMemoryRepository()
+    embedder = FakeEmbedder()
+
+    def past(case_id: str) -> Precedent:
+        return Precedent(
+            case_id=case_id,
+            description="File a defect ticket blaming a library",
+            outcome="T2 R2.3",
+            rule_ids=["R2.3"],
+            reason="cause unverified",
+            source="agent",
+        )
+
+    [vector] = await embedder.embed(["File a defect ticket blaming a library"])
+    await store.add_precedent(past("K-109"), vector, user_id="ana")  # the case being decided
+    await store.add_precedent(past("K-056"), vector, user_id="ana")  # the meeting's source case
+    await store.add_precedent(past("K-045"), vector, user_id="ben")  # someone else's memory
+    await store.add_precedent(past("K-012"), vector, user_id="ana")
+    await store.add_precedent(past("K-001"), vector)  # shared seed
+    models = ScriptedModels(
+        {
+            Role.INTAKE: [intake("T2")],
+            Role.SUPERVISOR: [route("adjudicate")],
+            Role.EVIDENCE: [],
+            Role.ADJUDICATOR: [verdict("violation", ["R2.3"])],
+        }
+    )
+    graph = build_graph(models, POLICY, PrecedentIndex(embedder, store, limit=10))
+    items = [
+        item
+        async for item in stream_run(graph, CASES["K-109"], user_id="ana", source_case_id="K-056")
+    ]
+    [outcome] = [i for i in items if isinstance(i, RunOutcome)]
+
+    assert sorted(p.case_id for p in outcome.precedents) == ["K-001", "K-012"]
+    assert outcome.description.endswith("Facts: everyone agreed")
 
 
 async def test_failed_precedent_search_continues_without_precedents() -> None:

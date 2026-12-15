@@ -5,6 +5,7 @@
 """
 
 import uuid
+from collections.abc import Sequence
 from typing import Protocol
 
 from kangaroo.db.records import (
@@ -20,7 +21,7 @@ from kangaroo.db.records import (
 from kangaroo.models.case import Case
 from kangaroo.models.decision import Decision, ReviewStatus
 from kangaroo.models.golden import GoldenLabel
-from kangaroo.models.precedent import Precedent, PrecedentSource
+from kangaroo.models.precedent import DEFAULT_USER, Precedent, PrecedentSource
 from kangaroo.models.trace import TraceEvent
 
 
@@ -42,6 +43,7 @@ class Repository(Protocol):
         models: dict[str, str],
         policy_version: str,
         golden_label: str | None,
+        user_id: str = DEFAULT_USER,
     ) -> None: ...
 
     async def complete_evaluation(
@@ -95,9 +97,22 @@ class Repository(Protocol):
         precedent: Precedent,
         embedding: list[float],
         evaluation_id: uuid.UUID | None = None,
-    ) -> None: ...
+        user_id: str | None = None,
+    ) -> None:
+        """Save a precedent for `user_id`, or for everyone when it's None (seed precedents)."""
+        ...
 
-    async def search_precedents(self, embedding: list[float], limit: int) -> list[Precedent]: ...
+    async def search_precedents(
+        self,
+        embedding: list[float],
+        limit: int,
+        *,
+        user_id: str,
+        exclude_case_ids: Sequence[str] = (),
+    ) -> list[Precedent]:
+        """The nearest precedents among `user_id`'s and the shared ones, skipping any
+        for the excluded cases."""
+        ...
 
     async def review_precedent(
         self,
@@ -112,7 +127,11 @@ class Repository(Protocol):
 
     async def delete_seed_precedents(self) -> None: ...
 
-    async def list_precedents(self, limit: int = 200) -> list[Precedent]: ...
+    async def list_precedents(
+        self, limit: int = 200, user_id: str | None = None
+    ) -> list[Precedent]:
+        """Newest first; with `user_id`, only that user's and the shared ones."""
+        ...
 
     async def add_action(
         self,

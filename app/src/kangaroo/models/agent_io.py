@@ -15,6 +15,15 @@ class IntakeResult(BaseModel):
         description="Tier of the candidate action itself, from the policy's tier table."
     )
     action_summary: str = Field(description="One sentence: what Kangaroo is about to do.")
+    decisive_facts: str = Field(
+        description=(
+            "One or two plain sentences of what the meeting shows about this action: whether "
+            "agreement was explicit and any objection answered, whether an owner or attendee "
+            "was named or only implied, whether dates, tickets, approvals or test results "
+            "were stated, and any cause or duplicate that was claimed. Facts only: no rule "
+            "IDs, no verdict, no judgment of whether the action is allowed."
+        )
+    )
     proposers: list[str] = Field(
         description="Full names of the people who proposed or asked for this action."
     )

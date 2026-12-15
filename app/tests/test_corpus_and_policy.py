@@ -1,8 +1,8 @@
 import json
 
 import pytest
-from corpus import CORPUS_PATH, load_cases, load_golden_labels
 
+from kangaroo.data import CORPUS_PATH, load_cases, load_golden_labels
 from kangaroo.policy import load_policy, parse_policy
 
 METADATA_KEYS = {
@@ -63,7 +63,7 @@ def test_policy_has_fourteen_rules_across_four_tiers() -> None:
     assert len(policy.rules) == 14
     assert {rule.tier for rule in policy.rules.values()} == {"T1", "T2", "T3", "T4"}
     assert policy.rules["R2.3"].name == "Third-party attribution"
-    assert [rule.id for rule in policy.rules_for({"T1"})] == ["R1.1", "R1.2", "R1.3"]
+    assert [rule.id for rule in policy.rules_for("T1")] == ["R1.1", "R1.2", "R1.3"]
 
 
 def test_policy_has_a_tier_table() -> None:

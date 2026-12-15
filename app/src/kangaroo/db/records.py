@@ -4,12 +4,12 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from kangaroo.models.case import Case
-from kangaroo.models.decision import ProposedAction, ReviewStatus
+from kangaroo.models.decision import Decision, ProposedAction, ReviewStatus
 from kangaroo.models.golden import GoldenLabel
-from kangaroo.models.precedent import Precedent
+from kangaroo.models.precedent import DEFAULT_USER, Precedent
 from kangaroo.models.trace import TraceEvent
 
 type EvaluationStatus = Literal["running", "completed", "failed"]
@@ -34,28 +34,54 @@ class StoredCase(BaseModel):
 
 
 class EvaluationRecord(BaseModel):
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     id: uuid.UUID
     case_id: str
+    # Whose precedents the run searched and saved its decision to.
+    user_id: str = DEFAULT_USER
     status: EvaluationStatus
-    verdict: str | None
-    tier: str | None
-    label: str | None
-    rule_ids: list[str]
+    verdict: str | None = None
+    tier: str | None = None
+    label: str | None = None
+    rule_ids: list[str] = Field(default_factory=list)
     rationale: str
-    proposed_action: ProposedAction | None
-    cited_segment_ids: list[str]
-    evidence_refs: list[str]
-    flags: list[str]
+    proposed_action: ProposedAction | None = None
+    cited_segment_ids: list[str] = Field(default_factory=list)
+    evidence_refs: list[str] = Field(default_factory=list)
+    flags: list[str] = Field(default_factory=list)
     models: dict[str, JsonValue]
     policy_version: str
     golden_label: str | None
-    golden_match: bool | None
-    error: str | None
+    golden_match: bool | None = None
+    error: str | None = None
     review_status: ReviewStatus
-    proposers: list[str]
-    precedents: list[Precedent]
+    proposers: list[str] = Field(default_factory=list)
+    precedents: list[Precedent] = Field(default_factory=list)
     created_at: datetime
-    finished_at: datetime | None
+    finished_at: datetime | None = None
+
+
+def decision_fields(
+    decision: Decision, golden_match: bool | None, proposers: list[str], precedents: list[Precedent]
+) -> dict[str, JsonValue]:
+    """The evaluation fields a completed run sets, as JSON."""
+    return {
+        "status": "completed",
+        "verdict": decision.verdict.value,
+        "tier": decision.tier,
+        "label": decision.label,
+        "rule_ids": decision.rule_ids,
+        "rationale": decision.rationale,
+        "proposed_action": decision.proposed_action.model_dump(mode="json"),
+        "cited_segment_ids": decision.cited_segment_ids,
+        "evidence_refs": decision.evidence_refs,
+        "flags": decision.flags,
+        "golden_match": golden_match,
+        "review_status": decision.review_status,
+        "proposers": proposers,
+        "precedents": [p.model_dump(mode="json") for p in precedents],
+    }
 
 
 class TraceRecord(BaseModel):

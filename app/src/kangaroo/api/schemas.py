@@ -1,8 +1,9 @@
 """Request and response bodies for the HTTP API."""
 
 import uuid
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from kangaroo.db.records import (
     ActionRecord,
@@ -11,6 +12,7 @@ from kangaroo.db.records import (
     ReviewRecord,
     TraceRecord,
 )
+from kangaroo.live.board import Participant
 from kangaroo.models.case import CaseContent
 from kangaroo.policy import Rule
 
@@ -59,3 +61,38 @@ class PolicyView(BaseModel):
     version: str
     rules: list[Rule]
     markdown: str
+
+
+class VoiceSessionRequest(BaseModel):
+    evaluation_id: uuid.UUID
+    # Only those the policy lets decide this run end up in the session.
+    approvers: list[Annotated[str, StringConstraints(max_length=128)]] = Field(
+        default_factory=list, max_length=20
+    )
+
+
+class VoiceSession(BaseModel):
+    signed_url: str
+    # Start the ElevenLabs conversation with these as its dynamic variables.
+    dynamic_variables: dict[str, str]
+
+
+class StartMeeting(BaseModel):
+    case_id: str
+    delay_seconds: float = Field(default=2.0, ge=0, le=30)
+
+
+class MeetingStarted(BaseModel):
+    meeting_id: str
+
+
+class StartLiveMeeting(BaseModel):
+    # A stored case whose roster and tickets stand in for the team's systems. None starts a
+    # blank board, whose roster is the participants.
+    evidence_case_id: str | None = None
+    participants: list[Participant] = Field(default_factory=list, max_length=20)
+
+
+class NewSegment(BaseModel):
+    speaker: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]

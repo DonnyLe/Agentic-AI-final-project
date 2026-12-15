@@ -1,8 +1,4 @@
-"""Load the corpus, golden labels and seed precedents into the app database.
-
-Usage (from app/):
-  uv run python -m kangaroo.seed                 # local database (app/.env)
-  KANGAROO_ENV=prod uv run python -m kangaroo.seed
+"""Load the corpus, golden labels and seed precedents into the app database (KANGAROO_ENV picks it).
 
 Cases and labels are upserted. Seed precedents are replaced, so re-running is safe;
 precedents saved by runs and reviewers are kept.
@@ -11,12 +7,25 @@ precedents saved by runs and reviewers are kept.
 import asyncio
 import logging
 
-from kangaroo.ai.embeddings import CloudflareEmbedder
+from kangaroo.ai.embeddings import CloudflareEmbedder, Embedder
 from kangaroo.config import get_settings, setup_logging
 from kangaroo.data import load_cases, load_golden_labels, load_seed_precedents
 from kangaroo.db.postgres import PostgresRepository, make_engine
+from kangaroo.db.repository import Repository
 
 logger = logging.getLogger(__name__)
+
+
+async def add_seed_precedents(repo: Repository, embedder: Embedder) -> int:
+    """Replace the seed precedents with freshly embedded ones and return how many there are."""
+    precedents = load_seed_precedents()
+    vectors = await embedder.embed([p.description for p in precedents])
+    await repo.delete_seed_precedents()
+
+    for precedent, vector in zip(precedents, vectors, strict=True):
+        await repo.add_precedent(precedent, vector)
+
+    return len(precedents)
 
 
 async def seed() -> None:
@@ -35,14 +44,7 @@ async def seed() -> None:
             logger.warning("CLOUDFLARE_* not set: skipped seed precedents")
             return
 
-        precedents = load_seed_precedents()
-        vectors = await embedder.embed([p.description for p in precedents])
-        await repo.delete_seed_precedents()
-
-        for precedent, vector in zip(precedents, vectors, strict=True):
-            await repo.add_precedent(precedent, vector)
-
-        logger.info("loaded %d seed precedents", len(precedents))
+        logger.info("loaded %d seed precedents", await add_seed_precedents(repo, embedder))
     finally:
         await repo.close()
 

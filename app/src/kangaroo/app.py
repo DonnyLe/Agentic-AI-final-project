@@ -17,13 +17,15 @@ from kangaroo.ai.embeddings import CloudflareEmbedder
 from kangaroo.ai.llm import OpenAICompatibleModels
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.api.middlewares.auth import require_token
-from kangaroo.api.routes import cases, policy, runs
+from kangaroo.api.routes import cases, meetings, policy, runs, voice
 from kangaroo.api.schemas import Health
 from kangaroo.api.services import Services
 from kangaroo.config import REPO_DIR, Settings, get_settings, setup_logging
 from kangaroo.db.postgres import PostgresRepository, make_engine
+from kangaroo.live.meetings import MeetingService
 from kangaroo.policy import load_policy
 from kangaroo.review import ReviewService
+from kangaroo.voice import VoiceConfig
 
 FRONTEND_DIST = REPO_DIR / "frontend" / "dist"
 
@@ -54,16 +56,11 @@ def production_services(settings: Settings) -> Services:
         runs=run_service,
         policy=loaded_policy,
         reviews=ReviewService(repo, loaded_policy),
+        meetings=MeetingService(repo, run_service, models),
     )
 
 
-def create_app(
-    services: Services | None = None,
-    settings: Settings | None = None,
-    frontend_dist: Path = FRONTEND_DIST,
-) -> FastAPI:
-    settings = settings or get_settings()
-
+def _lifespan(services: Services | None, settings: Settings):
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.services = services or production_services(settings)
@@ -77,15 +74,14 @@ def create_app(
         )
         yield
         logger.info("shutting down, waiting for runs in progress")
+        await app.state.services.meetings.shutdown()
         await app.state.services.runs.wait_all()
         await app.state.services.repo.close()
 
-    # docs_url=None replaces FastAPI's Swagger UI with Scalar at /docs.
-    app = FastAPI(
-        title="Kangaroo", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None
-    )
-    app.state.access_token = settings.kangaroo_access_token.get_secret_value()
+    return lifespan
 
+
+def _add_docs(app: FastAPI) -> None:
     @app.get("/docs", include_in_schema=False)
     async def docs() -> HTMLResponse:
         return get_scalar_api_reference(
@@ -95,13 +91,32 @@ def create_app(
             agent=AgentScalarConfig(disabled=True),
         )
 
+
+def create_app(
+    services: Services | None = None,
+    settings: Settings | None = None,
+    frontend_dist: Path = FRONTEND_DIST,
+) -> FastAPI:
+    settings = settings or get_settings()
+    # docs_url=None replaces FastAPI's Swagger UI with Scalar at /docs.
+    app = FastAPI(
+        title="Kangaroo",
+        version="0.1.0",
+        lifespan=_lifespan(services, settings),
+        docs_url=None,
+        redoc_url=None,
+    )
+    app.state.access_token = settings.kangaroo_access_token.get_secret_value()
+    app.state.voice = VoiceConfig.from_settings(settings)
+    _add_docs(app)
+
     @app.get("/api/health", tags=["health"])
     async def health() -> Health:
         return Health(ok=True)
 
     protected = [Depends(require_token)]
 
-    for module in (cases, runs, policy):
+    for module in (cases, runs, policy, voice, meetings):
         app.include_router(module.router, prefix="/api", dependencies=protected)
 
     _mount_frontend(app, frontend_dist)

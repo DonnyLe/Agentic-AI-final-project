@@ -1,12 +1,4 @@
-"""Chat models per role, and structured output that tolerates sloppy models.
-
-Free models don't always call the output tool. `structured_call` tries, in order:
-1. the function call LangChain asked for;
-2. JSON found in the reply text;
-3. one nudge asking for the tool call again.
-If all fail it raises `StructuredOutputError`, which the graph turns into
-`needs_review` rather than a guess.
-"""
+"""Chat models per role, and structured output that tolerates sloppy models."""
 
 import json
 import logging
@@ -82,15 +74,19 @@ def with_retries[I, O](runnable: Runnable[I, O]) -> Runnable[I, O]:
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
 
 
-def parse_json_reply[T: BaseModel](text: str, schema: type[T]) -> T | None:
-    """Pull a JSON object out of free text and validate it, or return None."""
+def _json_candidates(text: str) -> list[str]:
     candidates = [m.group(1) for m in _FENCE_RE.finditer(text)]
     start, end = text.find("{"), text.rfind("}")
 
     if start != -1 and end > start:
         candidates.append(text[start : end + 1])
 
-    for candidate in candidates:
+    return candidates
+
+
+def parse_json_reply[T: BaseModel](text: str, schema: type[T]) -> T | None:
+    """Pull a JSON object out of free text and validate it, or return None."""
+    for candidate in _json_candidates(text):
         try:
             data = json.loads(candidate)
         except json.JSONDecodeError:
@@ -109,22 +105,32 @@ def parse_json_reply[T: BaseModel](text: str, schema: type[T]) -> T | None:
     return None
 
 
+def _parsed[T: BaseModel](result: dict, schema: type[T], text: str) -> T | None:
+    if isinstance(result["parsed"], schema):
+        return result["parsed"]
+
+    if parsed := parse_json_reply(text, schema):
+        logger.debug("%s: no tool call, used JSON from the reply text", schema.__name__)
+
+    return parsed
+
+
 async def structured_call[T: BaseModel](
     model: BaseChatModel, schema: type[T], messages: list[BaseMessage]
 ) -> T:
+    """Structured output from the tool call, else JSON in the reply text, else after one nudge.
+
+    Raises `StructuredOutputError` if all fail; the graph turns that into needs_review.
+    """
     runnable = with_retries(
         model.with_structured_output(schema, method="function_calling", include_raw=True)
     )
     result = await runnable.ainvoke(messages)
-
-    if isinstance(result["parsed"], schema):
-        return result["parsed"]
-
     raw: AIMessage = result["raw"]
-    text = raw.text if isinstance(raw.text, str) else str(raw.content)
 
-    if parsed := parse_json_reply(text, schema):
-        logger.debug("%s: no tool call, used JSON from the reply text", schema.__name__)
+    if parsed := _parsed(
+        result, schema, raw.text if isinstance(raw.text, str) else str(raw.content)
+    ):
         return parsed
 
     logger.info("%s: no valid tool call or JSON, nudging once", schema.__name__)
@@ -135,12 +141,7 @@ async def structured_call[T: BaseModel](
     )
     retry = await runnable.ainvoke([*messages, raw, nudge])
 
-    if isinstance(retry["parsed"], schema):
-        return retry["parsed"]
-
-    retry_raw: AIMessage = retry["raw"]
-
-    if parsed := parse_json_reply(str(retry_raw.content), schema):
+    if parsed := _parsed(retry, schema, str(retry["raw"].content)):
         return parsed
 
     logger.warning("%s: no valid output after the nudge", schema.__name__)
