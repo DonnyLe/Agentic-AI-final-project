@@ -1,4 +1,22 @@
-"""Text embeddings for precedent search (Cloudflare Workers AI)."""
+"""Text embeddings for precedent search (Cloudflare Workers AI).
+
+Architecture
+------------
+    [app.py, seed.py, evaluation/run.py, evaluation/learning.py]
+            |
+            v
+    CloudflareEmbedder.from_settings(settings) --> None if no account ID / API token
+            |
+            v
+    CloudflareEmbedder.embed(texts)
+            |  POST /accounts/{account_id}/ai/run/{model}
+            v
+    [Cloudflare Workers AI] --> one 768-dim vector per text  (else EmbeddingError)
+
+    embed() is called by: PrecedentIndex.embed() [ai/precedents.py],
+                          seed.add_seed_precedents(), learning.embed_seeds()
+    EMBEDDING_DIM --> [db/tables.py] pgvector column size
+"""
 
 from typing import Protocol
 

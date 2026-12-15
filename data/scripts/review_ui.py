@@ -16,6 +16,26 @@ P policy panel, Esc leave a text field.
 Label mode has a rules panel on the right: pick the tier, tick the broken
 rules, Enter saves and moves on. Keys: 0 no rule broken, 1-4 tier,
 left/right previous/next.
+
+Architecture
+------------
+    main() --(args into `settings`)--> ThreadingHTTPServer(Handler) on 127.0.0.1
+                                               ^
+    [browser: review_ui.html] -----------------+
+            |
+            +-- GET  /          --> Handler.do_GET  --> PAGE with __CONFIG__ filled in
+            +-- GET  /api/data  --> Handler.do_GET  --> load_review_data()  (review mode)
+            |                                           load_label_data()   (label mode)
+            +-- POST /api/save  --> Handler.do_POST --> save_review() --> review_error()
+                                                        save_label()
+
+    load_*_data() --> read_jsonl(), read_csv(), load_rules() / load_tiers()
+                          load_rules/tiers --> policy_matches() --> [policy.md]
+                      load_review_data() also --> git_user() --> [git config user.name]
+    save_*()      --(under lock)--> read_csv() then write_csv() (temp file + rename)
+
+    review mode: corpus.jsonl + working/review_sheet.csv
+    label mode:  labeling_packet_for_labelers.jsonl + one column of golden.csv
 """
 import argparse
 import contextlib

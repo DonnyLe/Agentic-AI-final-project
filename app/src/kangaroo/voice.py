@@ -1,5 +1,19 @@
 """Voice approvals: an ElevenLabs agent in the approver's browser records the decision
-through the meeting page's `record_decision` client tool."""
+through the meeting page's `record_decision` client tool.
+
+Architecture
+------------
+    [app.py create_app()] --> VoiceConfig.from_settings() --> app.state.voice  (None = off)
+
+    [api/routes/voice.py: POST /api/voice/session]
+          |
+          +--> can_use_voice()        (also live/meetings.py _outcome_event(): voice_ok)
+          +--> signed_url() --(httpx GET, xi-api-key)--> [ElevenLabs API]
+          |        raises VoiceUnavailableError on failure
+          +--> spoken_variables() --> _short()   (dynamic variables the agent speaks)
+          v
+    [browser] opens the signed URL; the agent calls `record_decision` on the page
+"""
 
 from dataclasses import dataclass
 

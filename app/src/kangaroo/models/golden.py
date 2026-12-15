@@ -1,4 +1,15 @@
-"""Golden labels and scoring. Used by the UI and the eval only, never by agents."""
+"""Golden labels and scoring. Used by the UI and the eval only, never by agents.
+
+Architecture
+------------
+    [data.py] load_golden_labels() --> GoldenLabel
+
+    [ai/agents/runner.py] --> matches_golden(decision, golden)
+                                --> normalize_label() on both labels, then compare
+    [evaluation/score.py, learning.py, learning_score.py]
+                          --> label_tier() --> normalize_label() --> tier, "none" or "unclear"
+    [review.py, evaluation/*] --> normalize_label()
+"""
 
 from pydantic import BaseModel
 

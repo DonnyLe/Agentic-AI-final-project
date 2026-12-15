@@ -2,6 +2,28 @@
 
 Both outcomes update the precedent saved for the run, so later similar cases see
 the reviewer's decision.
+
+Architecture
+------------
+    [api/routes/runs.py] -----> ReviewService.approve() / .reject()
+    [api/routes/meetings.py] -> ReviewService.decide()
+                                  +--> approve()   decision == "approve"
+                                  +--> decline()   reject with no outcome (spoken)
+                                  +--> reject()    reject with an outcome
+    [ai/agents/runner.py] ----> execute()          actions that need no reviewer
+
+    approve(): _pending() --> same_person() [ai/agents/guards.py] --> _claim("approved")
+                 --> execute() --> repo.add_review() --> repo.review_precedent("approved")
+                 (execute() raises: repo.set_review_status("pending"), re-raise)
+    reject():  _pending() --> outcome_problems() --> _claim("rejected")
+                 --> repo.add_review(label) --> repo.review_precedent("corrected")
+    decline(): _pending() --> _claim("rejected") --> repo.add_review()   (no precedent)
+
+    execute() --> build_action_tool().ainvoke() [ai/tools/actions.py] --> repo.add_action()
+                  (no action or HOLD_FOR_REVIEW: runs nothing)
+    _pending() --> repo.get_evaluation()        _claim() --> repo.claim_review()
+    outcome_problems() --> normalize_label() [models/golden.py], checked against Policy
+    repo = [db/repository.py] Repository (Postgres in production)
 """
 
 import json

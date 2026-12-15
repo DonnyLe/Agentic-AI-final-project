@@ -1,4 +1,25 @@
-"""Postgres table definitions."""
+"""Postgres table definitions.
+
+Architecture
+------------
+    [alembic/env.py] --(Base.metadata)--> migrations
+    [db/postgres.py] --(queries *Row)--> converts to db/records.py models before returning
+
+    cases (CaseRow) --1:0..1--> golden_labels (GoldenLabelRow)        FK case_id (also PK)
+      |
+      | 1:N  FK case_id
+      v
+    evaluations (EvaluationRow)
+      |
+      +--1:N-----> trace_events (TraceEventRow)              unique (evaluation_id, seq)
+      +--1:N-----> reviewer_decisions (ReviewerDecisionRow)
+      +--1:N-----> simulated_actions (SimulatedActionRow)
+      +--1:0..1--> precedents (PrecedentRow)                 FK evaluation_id, nullable unique
+
+    precedents: evaluation_id and user_id are NULL for seed rows (shared with every user);
+    case_id is a plain string, not a FK; embedding is Vector(EMBEDDING_DIM) from
+    [ai/embeddings.py] for pgvector cosine search.
+"""
 
 import uuid
 from datetime import datetime

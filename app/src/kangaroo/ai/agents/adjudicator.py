@@ -2,6 +2,28 @@
 
 If a specific piece of evidence would settle the case, the adjudicator can send it
 back to the supervisor once (`needs_evidence`) instead of ending in needs_review.
+
+Architecture
+------------
+    [graph.py] supervisor --(adjudicate)--> make_adjudicator() --> adjudicator()
+                                                       (wrapped by state.guarded)
+        |
+        +--> _rule_with_one_repair()
+        |       +--> adjudicator_messages() --> render_finding(), render_precedent(),
+        |       |        _evidence_option(), _repair_text(), prompts.render_case/rules_text
+        |       +--> structured_call() --(AdjudicatorOutput)--> [LLM, Role.ADJUDICATOR]
+        |       +--> guards.check_adjudication()   problems? ask once more, then recheck
+        +--> _approver_flags() --> EvidenceView.approver_names()  [ai/tools/evidence.py]
+        |                     --> guards.approver_is_proposer()
+        |
+        +--> needs_evidence, may still ask --> _send_back_for_evidence()
+        |        --> {"evidence_request", "evidence_requests" + 1} --> graph: supervisor
+        +--> needs_evidence, may not ask   --> _no_more_evidence() (flag), then below
+        |
+        v
+    _final_decision() --> guards.decide()         answer passed the checks
+                      --> guards.needs_review()   answer still failing after the repair
+        --> {"decision", "flags"} --> graph.after_adjudicator() --> action | END
 """
 
 from functools import partial

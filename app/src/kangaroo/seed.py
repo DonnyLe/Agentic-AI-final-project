@@ -2,6 +2,23 @@
 
 Cases and labels are upserted. Seed precedents are replaced, so re-running is safe;
 precedents saved by runs and reviewers are kept.
+
+Architecture
+------------
+    __main__ --> setup_logging(), then asyncio.run(seed())
+
+    seed()
+      +--> get_settings() --> PostgresRepository(make_engine()) [db/postgres.py] --> [Postgres]
+      +--> load_cases() [data.py] --> repo.upsert_cases(source="corpus")
+      +--> load_golden_labels() [data.py] --> repo.upsert_golden_labels()
+      +--> CloudflareEmbedder.from_settings() [ai/embeddings.py]  (None: skip, return)
+      +--> add_seed_precedents(repo, embedder)
+      |      load_seed_precedents() [data.py]
+      |      --> embedder.embed(descriptions) --> [Workers AI]
+      |      --> repo.delete_seed_precedents() --> repo.add_precedent() per precedent
+      +--> repo.close()  (always, in finally)
+
+    [evaluation/run.py] seeded_store() --> add_seed_precedents()  (into an InMemoryRepository)
 """
 
 import asyncio

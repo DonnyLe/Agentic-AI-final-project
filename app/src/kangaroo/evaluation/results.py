@@ -1,4 +1,17 @@
-"""One saved row per run, shared by the run and scoring scripts."""
+"""One saved row per run, shared by the run and scoring scripts.
+
+Architecture
+------------
+    [run.py]   --(resume)-------->  read_results()  --> read_rows()  <-- [eval/results.csv]
+    [score.py] ------------------>  read_results()
+    [run.py]   --(after each run)-> write_results() --> write_rows() --> [eval/results.csv]
+
+    [learning.py] read_learning_rows() / write_learning_rows()
+        --> read_rows() / write_rows() <--> [eval/learning/results.csv]
+
+    write_rows() writes a .tmp file and renames it over the target, so a crash can't
+    truncate. EVAL_DIR is also the root of learning.py's eval/learning/ files.
+"""
 
 import csv
 from collections.abc import Sequence

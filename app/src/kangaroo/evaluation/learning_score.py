@@ -3,6 +3,34 @@
 A run is correct when its tier and set of rules match the final label, as in score.py.
 Accuracy counts the clear golden cases; ambiguous ones count only in the "held" column.
 Failed runs count as incorrect.
+
+Architecture
+------------
+    [mise eval:learning:score] python -m kangaroo.evaluation.learning_score
+            |
+            v
+    main()
+      +--> data.load_golden_labels()     <-- [data/golden.csv, data/corpus.jsonl]
+      +--> learning.read_learning_rows() <-- [eval/learning/results.csv]
+      +--> learning.read_memory()        <-- [eval/learning/memory.jsonl]
+      +--> score.load_tags()             <-- [data/corpus.jsonl]
+      +--> load_families()               <-- [data/corpus.jsonl]
+      +--> meta                          <-- [eval/learning/run_meta.json]
+      |
+      +--> LearningScorer(rows, labels, tags, families, memory)
+      |      conditions sorted by condition_order() --> learning.parse_condition()
+      |      accuracy()   Table L1  (entries() gives the Corrected column)
+      |      paired()     Table L2  per_case() against `seed` --> sign_test()
+      |      retrieval()  Table L3  precedent hits against the golden label (_agrees())
+      |      following()  Table L4  did the run copy the nearest past decision?
+      |      stream()     Table L5  memory entries in build order
+      |      changed()    cases that moved between `seed` and best_reviewed()
+      |      chart()      Mermaid xychart of accuracy against memory size
+      |        (all built on runs(), label() and right() --> correct())
+      |
+      +--> to_markdown() --> _table() per table --> [eval/learning/report.md] and stdout
+
+    Paths default to eval/learning/ and follow --dir. Uses score.fraction() and average().
 """
 
 import argparse

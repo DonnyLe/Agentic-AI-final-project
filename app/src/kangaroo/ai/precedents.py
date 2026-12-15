@@ -3,6 +3,20 @@
 Each user's runs build their own memory. A search sees only that user's precedents
 and the shared seed ones, and never a precedent for the case being decided (or for the
 stored case a meeting cut it from).
+
+Architecture
+------------
+    [app.py, evaluation/run.py, evaluation/learning.py]
+        --> PrecedentIndex(embedder, store, limit) --> handed to build_graph()
+
+    [ai/agents/precedent_search.py node]
+        +--> describe_case(case, intake) --> description
+        +--> PrecedentIndex.embed(description) --> Embedder.embed() --> [Workers AI]
+        |        (PrecedentsUnavailableError if no embedder is configured)
+        +--> PrecedentIndex.search(embedding, user_id, exclude_case_ids)
+                 --> PrecedentStore.search_precedents() --> [Postgres / in-memory repo]
+
+    [ai/agents/runner.py] --> PrecedentIndex.embed()   (when saving a finished decision)
 """
 
 import logging

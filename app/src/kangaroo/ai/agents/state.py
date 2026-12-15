@@ -1,4 +1,25 @@
-"""State and helpers shared by every node in the agent graph."""
+"""State and helpers shared by every node in the agent graph.
+
+Architecture
+------------
+    RunState       the graph's shared state; every node reads it and returns an Update
+    Node, Update   node signature: RunState --> dict of the fields to change
+
+    [every agent node] --> emit() --> get_stream_writer() --(TraceEvent)--> graph.stream_run()
+
+    [intake, supervisor, evidence, adjudicator]
+            |
+            v
+    guarded(name, policy) --> wrap(node) --> run(state)
+                                               |
+                                               +--> node(state)       up to MAX_ATTEMPTS times
+                                               +--> emit(ERROR)       after each failure
+                                               +--> _failure_update() after the last failure
+                                                      +--> guards.add_flag(FLAG_AGENT_ERROR)
+                                                      +--> guards.needs_review()
+
+    EvidenceRequest: set by adjudicator.py, read by supervisor.py, cleared by evidence.py
+"""
 
 import logging
 from collections.abc import Awaitable, Callable

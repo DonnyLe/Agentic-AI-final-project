@@ -1,4 +1,33 @@
-"""Postgres implementation of the repository (async SQLAlchemy + psycopg)."""
+"""Postgres implementation of the repository (async SQLAlchemy + psycopg).
+
+Architecture
+------------
+    [app.py production_services()]   [seed.py seed()]
+                     |
+                     v
+    make_engine(url) --(AsyncEngine)--> PostgresRepository(engine)
+                                          |  satisfies db/repository.Repository
+                                          v
+                          async_sessionmaker --> [Postgres + pgvector]
+
+    Writes (one transaction each):
+        via _execute()   upsert_cases, upsert_golden_labels   (INSERT .. ON CONFLICT)
+                         complete_evaluation --> records.decision_fields()
+                         set_review_status, fail_evaluation, review_precedent,
+                         delete_seed_precedents
+        own session      create_evaluation, append_trace, add_precedent
+                         claim_review   (UPDATE .. WHERE pending RETURNING)
+                         add_review, add_action   (INSERT .. RETURNING)
+    Reads:
+        list_cases        --> _latest_label_subquery()   (label of newest completed run)
+        search_precedents --> _visible_to() + cosine_distance --> _precedent()
+        list_precedents   --> _visible_to() (only if user_id given) --> _precedent()
+        list_trace        --> _trace_record()
+        get_case, next_custom_case_id, get/list_evaluation(s), list_reviews, list_actions
+
+    db/tables.py *Row --(model_validate / _precedent / _trace_record)--> db/records.py
+    and kangaroo.models objects, so no ORM object leaves this module.
+"""
 
 import uuid
 from collections.abc import Sequence

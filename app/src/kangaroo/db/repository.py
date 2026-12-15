@@ -2,6 +2,35 @@
 
 `PostgresRepository` (kangaroo.db.postgres) is the real implementation.
 `InMemoryRepository` (kangaroo.db.memory) is a fake for tests.
+
+Architecture
+------------
+    [api/services.py]   [ai/agents/runner.py]   [review.py]
+    [live/meetings.py]  [live/approvers.py]     [ai/tools/actions.py]
+                              |  (type against the Protocol only)
+                              v
+                   Repository (Protocol, this file)
+                              ^
+                              |  satisfied structurally (no subclassing)
+             +----------------+-----------------+
+             |                                  |
+    PostgresRepository (db/postgres.py)   InMemoryRepository (db/memory.py)
+      built by [app.py], [seed.py]          built by [evaluation/run.py],
+             |                              [evaluation/learning.py], [tests]
+             v                                  |
+    [Postgres + pgvector]                       v
+                                          Python dicts and lists
+
+    Method groups (all async; results are db/records.py or kangaroo.models objects):
+        cases        upsert_cases, upsert_golden_labels, list_cases, get_case,
+                     next_custom_case_id
+        evaluations  create_/complete_/fail_/get_evaluation, list_evaluations,
+                     set_review_status, claim_review (atomic "pending" -> status)
+        trace        append_trace, list_trace
+        reviews      add_review, list_reviews
+        precedents   add_/search_/review_/list_precedent(s), delete_seed_precedents
+        actions      add_action, list_actions
+        lifecycle    close
 """
 
 import uuid

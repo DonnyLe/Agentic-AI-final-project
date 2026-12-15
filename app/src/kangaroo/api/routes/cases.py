@@ -1,4 +1,16 @@
-"""Case routes: list, read and create meeting cases."""
+"""Case routes: list, read and create meeting cases.
+
+Architecture
+------------
+    [app.py] mounts router under /api (require_token); svc comes from ServicesDep
+
+    GET  /cases       list_cases()  --> svc.repo.list_cases()  --> list[CaseSummary]
+    GET  /cases/{id}  get_case()    --> svc.repo.get_case()    --> StoredCase (404 if none)
+    POST /cases       create_case() --> svc.repo.next_custom_case_id()
+                                    --> svc.repo.upsert_cases(source="custom")
+
+    svc.repo = Repository [db/repository.py] --> [Postgres]
+"""
 
 from fastapi import APIRouter, HTTPException, status
 

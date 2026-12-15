@@ -1,4 +1,17 @@
-"""Intake agent: classifies the candidate action and finds who proposed it."""
+"""Intake agent: classifies the candidate action and finds who proposed it.
+
+Architecture
+------------
+    [graph.py] START --> make_intake() --> intake()   (wrapped by state.guarded)
+        |
+        +--> intake_messages() --> prompts.render_case(), prompts.tiers_text()
+        +--> structured_call() --(IntakeResult)--> [LLM, Role.INTAKE]
+        +--> find_injection(transcript + candidate action)   [ai/tools/injection.py]
+        |       --> guards.add_flag(FLAG_POSSIBLE_INJECTION)  if anything was found
+        +--> emit(INTAKE)
+        v
+    {"intake", "flags"} --> graph.after_intake() --> precedent_search
+"""
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 

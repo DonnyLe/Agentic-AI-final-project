@@ -1,4 +1,21 @@
-"""The final, guarded decision for a case and the proposed enforcement action."""
+"""The final, guarded decision for a case and the proposed enforcement action.
+
+Architecture
+------------
+    [ai/agents/guards.py] decide() | needs_review() --> Decision
+      +-- verdict: Verdict
+      +-- proposed_action: ProposedAction
+      |     +-- restrictiveness: Restrictiveness   (higher wins when several apply)
+      |     +-- operation: Operation  --> execute() [review.py] --> action tool
+      |     +-- draft: ActionDraft | None          (title/body written by the action agent)
+      |
+      +-- label           --> "none" | "T<n> R<x.y> ..." | verdict value
+      +-- needs_reviewer  --> verdict NEEDS_REVIEW or proposed_action.requires_approval
+      +-- review_status   --> "pending" if needs_reviewer else "not_required"
+
+    Decision --> [ai/agents/runner.py]  execute() if not_required; matches_golden()
+             --> [db/records.py]  label + review_status saved on the evaluation
+"""
 
 from enum import IntEnum, StrEnum
 from typing import Literal

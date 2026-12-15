@@ -1,4 +1,21 @@
-"""Structured outputs the LLM roles must return. Field descriptions are prompt text."""
+"""Structured outputs the LLM roles must return. Field descriptions are prompt text.
+
+Architecture
+------------
+    Each model is the schema passed to structured_call() [ai/llm.py] by one agent node.
+
+    model               produced by                    consumed by
+    IntakeResult        [ai/agents/intake.py]      --> RunState.intake: supervisor,
+                                                       adjudicator, describe_case()
+                                                       [ai/precedents.py]
+    SupervisorDecision  [ai/agents/supervisor.py]  --> RunState.supervisor: routing
+      evidence_tasks: list[EvidenceTask]               (graph.after_supervisor()), the
+                                                       evidence node, escalate
+    EvidenceReport      [ai/agents/evidence.py]    --> RunState.findings: supervisor,
+      findings: list[EvidenceFinding]                  adjudicator
+    AdjudicatorOutput   [ai/agents/adjudicator.py] --> check_adjudication(), decide()
+      missing_evidence: list[EvidenceTask]             [ai/agents/guards.py] --> Decision
+"""
 
 from enum import StrEnum
 from typing import Literal

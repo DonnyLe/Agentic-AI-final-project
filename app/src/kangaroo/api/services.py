@@ -1,4 +1,16 @@
-"""The app's shared services, handed to route handlers through `ServicesDep`."""
+"""The app's shared services, handed to route handlers through `ServicesDep`.
+
+Architecture
+------------
+    [app.py] production_services() (or tests/fakes.py) --> Services(...)
+        --> app.state.services  (set in lifespan startup)
+
+    route handler(svc: ServicesDep) --> get_services(request) --> app.state.services
+        [api/routes/cases, runs, policy, voice, meetings]
+
+    Services: repo (Repository), runs (RunService), policy (Policy),
+              reviews (ReviewService), meetings (MeetingService)
+"""
 
 from dataclasses import dataclass
 from typing import Annotated
