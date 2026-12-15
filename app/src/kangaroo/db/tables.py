@@ -46,6 +46,8 @@ class EvaluationRow(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), index=True)
+    # Whose precedents the run searched and saved its decision to.
+    user_id: Mapped[str] = mapped_column(String(64), server_default="default")
     status: Mapped[str] = mapped_column(String(16))
     verdict: Mapped[str | None] = mapped_column(String(16))
     tier: Mapped[str | None] = mapped_column(String(4))
@@ -110,6 +112,8 @@ class PrecedentRow(Base):
         ForeignKey("evaluations.id"), unique=True
     )
     case_id: Mapped[str] = mapped_column(String(32), index=True)
+    # The user whose runs made it; null for seed precedents, which every user sees.
+    user_id: Mapped[str | None] = mapped_column(String(64), index=True)
     description: Mapped[str] = mapped_column(Text)
     outcome: Mapped[str] = mapped_column(String(64))
     rule_ids: Mapped[list[str]] = mapped_column(server_default="{}")

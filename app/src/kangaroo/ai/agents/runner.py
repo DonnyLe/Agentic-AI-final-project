@@ -16,7 +16,7 @@ from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.db.records import StoredCase
 from kangaroo.db.repository import Repository
 from kangaroo.models.golden import matches_golden
-from kangaroo.models.precedent import Precedent
+from kangaroo.models.precedent import DEFAULT_USER, Precedent
 from kangaroo.models.trace import TraceEvent, TraceKind
 from kangaroo.policy import Policy
 from kangaroo.review import execute
@@ -52,10 +52,19 @@ class RunService:
         self._waiting_or_running = 0
         self._tasks: set[asyncio.Task[None]] = set()
 
-    async def start(self, case_id: str, queue: bool = False) -> uuid.UUID:
+    async def start(
+        self,
+        case_id: str,
+        queue: bool = False,
+        user_id: str = DEFAULT_USER,
+        source_case_id: str | None = None,
+    ) -> uuid.UUID:
         """Create an evaluation and run it in the background.
 
-        Interactive runs are refused when every slot is busy; batch runs queue.
+        Interactive runs are refused when every slot is busy; batch runs queue. The run
+        searches `user_id`'s precedents and saves its decision as one of them. A meeting
+        passes `source_case_id`, the stored case it cut this case from, so precedents
+        for that case are skipped too.
         """
         if not queue and self._waiting_or_running >= self.max_concurrent:
             raise TooManyRunsError(f"{self.max_concurrent} runs are already in progress.")
@@ -72,32 +81,49 @@ class RunService:
             self.model_names,
             self.policy.version,
             golden_label=stored.golden.final if stored.golden else None,
+            user_id=user_id,
         )
 
-        logger.info("run %s started for case %s", evaluation_id, case_id)
-        self._waiting_or_running += 1
-        task = asyncio.create_task(self._run(evaluation_id, stored))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        logger.info("run %s started for case %s (user %s)", evaluation_id, case_id, user_id)
+        self._spawn(evaluation_id, stored, user_id, source_case_id)
 
         return evaluation_id
+
+    def _spawn(
+        self,
+        evaluation_id: uuid.UUID,
+        stored: StoredCase,
+        user_id: str,
+        source_case_id: str | None,
+    ) -> None:
+        self._waiting_or_running += 1
+        task = asyncio.create_task(self._run(evaluation_id, stored, user_id, source_case_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def wait_all(self) -> None:
         """Wait for every background run (used by tests and on shutdown)."""
         while self._tasks:
             await asyncio.gather(*list(self._tasks))
 
-    async def _run(self, evaluation_id: uuid.UUID, stored: StoredCase) -> None:
+    async def _run(
+        self,
+        evaluation_id: uuid.UUID,
+        stored: StoredCase,
+        user_id: str,
+        source_case_id: str | None,
+    ) -> None:
         seq = 0
+        stream = stream_run(self.graph, stored.case, user_id=user_id, source_case_id=source_case_id)
 
         try:
             async with self._slots:
-                async for item in stream_run(self.graph, stored.case):
+                async for item in stream:
                     if isinstance(item, TraceEvent):
                         seq += 1
                         await self.repo.append_trace(evaluation_id, seq, item)
                     else:
-                        await self._finish(evaluation_id, stored, item, seq)
+                        await self._finish(evaluation_id, stored, item, seq, user_id)
         except Exception as error:
             logger.exception("run %s crashed", evaluation_id)
             message = f"{type(error).__name__}: {error}"
@@ -111,10 +137,15 @@ class RunService:
             self._waiting_or_running -= 1
 
     async def _finish(
-        self, evaluation_id: uuid.UUID, stored: StoredCase, outcome: RunOutcome, seq: int
+        self,
+        evaluation_id: uuid.UUID,
+        stored: StoredCase,
+        outcome: RunOutcome,
+        seq: int,
+        user_id: str,
     ) -> None:
         decision = outcome.decision
-        await self._save_precedent(evaluation_id, stored.case.id, outcome)
+        await self._save_precedent(evaluation_id, stored.case.id, outcome, user_id)
 
         # Before completing the run, so the live trace still shows it.
         if decision.review_status == "not_required":
@@ -142,14 +173,15 @@ class RunService:
         )
 
     async def _save_precedent(
-        self, evaluation_id: uuid.UUID, case_id: str, outcome: RunOutcome
+        self, evaluation_id: uuid.UUID, case_id: str, outcome: RunOutcome, user_id: str
     ) -> None:
-        """Every decision becomes a precedent. Without an embedding it can't be searched,
-        so it's skipped with a warning rather than failing the run."""
+        """Save the decision as one of the user's precedents. One that can't be embedded is
+        skipped, not fatal."""
         decision = outcome.decision
 
+        # The run ended before precedent search wrote a description.
         if not outcome.description:
-            return  # the run ended before precedent search, so there's nothing to describe
+            return
 
         try:
             embedding = outcome.embedding or await self.precedents.embed(outcome.description)
@@ -167,4 +199,4 @@ class RunService:
             reason=decision.rationale,
             source="agent",
         )
-        await self.repo.add_precedent(precedent, embedding, evaluation_id)
+        await self.repo.add_precedent(precedent, embedding, evaluation_id, user_id=user_id)

@@ -1,62 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { api, type Json, useApi } from "@/api.ts";
-import { type AgentActivity, IDLE, Notice, Sidebar, TokenGate } from "@/components/Shell.tsx";
+import { type AgentActivity, IDLE } from "@/agentActivity.ts";
+import { api } from "@/api/client.ts";
+import { useApi } from "@/api/hooks.ts";
+import type { Json } from "@/api/types.ts";
+import { Sidebar } from "@/components/sidebar/Sidebar.tsx";
+import { TokenGate } from "@/components/TokenGate.tsx";
 import { useRoute } from "@/route.ts";
-import { CasesScreen } from "@/screens/CasesScreen.tsx";
-import { MeetingScreen } from "@/screens/MeetingScreen.tsx";
-import { PolicyScreen } from "@/screens/PolicyScreen.tsx";
-import { RunScreen } from "@/screens/RunScreen.tsx";
-import { RunsScreen } from "@/screens/RunsScreen.tsx";
-
-/** A case's page shows its latest run, if it has one. */
-function CaseRoute({
-  caseId,
-  onActivity,
-}: {
-  caseId: string;
-  onActivity: (a: AgentActivity) => void;
-}) {
-  const runs = useApi(`evaluations:${caseId}`, () => api.evaluations(caseId));
-
-  if (runs.data === null && !runs.error) {
-    return null;
-  }
-
-  return <RunScreen caseId={caseId} initial={runs.data?.[0] ?? null} onActivity={onActivity} />;
-}
-
-/** A run's page needs its case ID before it can show the transcript. */
-function RunRoute({
-  evaluationId,
-  onActivity,
-}: {
-  evaluationId: string;
-  onActivity: (a: AgentActivity) => void;
-}) {
-  const run = useApi(`run:${evaluationId}`, () => api.run(evaluationId));
-
-  if (run.error) {
-    return (
-      <div className="p-6">
-        <Notice tone="error">{run.error.message}</Notice>
-      </div>
-    );
-  }
-
-  if (!run.data) {
-    return null;
-  }
-
-  return (
-    <RunScreen
-      key={evaluationId}
-      caseId={run.data.evaluation.case_id}
-      initial={run.data.evaluation}
-      onActivity={onActivity}
-    />
-  );
-}
+import { CasesScreen } from "@/screens/cases/CasesScreen.tsx";
+import { MeetingScreen } from "@/screens/meeting/MeetingScreen.tsx";
+import { PolicyScreen } from "@/screens/policy/PolicyScreen.tsx";
+import { CaseRoute } from "@/screens/run/CaseRoute.tsx";
+import { RunRoute } from "@/screens/run/RunRoute.tsx";
+import { RunsScreen } from "@/screens/runs/RunsScreen.tsx";
 
 function modelLabel(models: { [role: string]: Json } | undefined): string {
   const names = [...new Set(Object.values(models ?? {}).map(String))];

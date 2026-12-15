@@ -1,12 +1,12 @@
-"""Live meeting routes: start a replayed meeting, read it, and follow it as it happens."""
+"""Meeting routes: replayed and live meetings, their board, and decisions on their runs."""
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Header, HTTPException, status
-from pydantic import JsonValue
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from kangaroo.ai.agents.runner import CaseNotFoundError
@@ -19,9 +19,10 @@ from kangaroo.api.schemas import (
     StartMeeting,
 )
 from kangaroo.api.services import Services, ServicesDep
+from kangaroo.api.user import UserIdDep
 from kangaroo.db.records import ReviewRecord
 from kangaroo.live.approvers import Approvers, load_approvers
-from kangaroo.live.board import Participant
+from kangaroo.live.board import Participant, Ticket
 from kangaroo.live.meetings import (
     MeetingClosedError,
     MeetingNotFoundError,
@@ -29,7 +30,7 @@ from kangaroo.live.meetings import (
     MeetingState,
 )
 from kangaroo.models.case import Segment
-from kangaroo.review import ReviewError, same_person
+from kangaroo.review import ReviewError
 
 SSE_POLL_SECONDS = 0.25
 
@@ -46,9 +47,11 @@ def _meeting(meetings: MeetingService, meeting_id: str) -> MeetingState:
 
 
 @router.post("/meetings", status_code=status.HTTP_201_CREATED)
-async def start_meeting(body: StartMeeting, svc: ServicesDep) -> MeetingStarted:
+async def start_meeting(body: StartMeeting, svc: ServicesDep, user_id: UserIdDep) -> MeetingStarted:
     try:
-        meeting_id = await svc.meetings.start_replay(body.case_id, body.delay_seconds)
+        meeting_id = await svc.meetings.start_replay(
+            body.case_id, body.delay_seconds, user_id=user_id
+        )
     except CaseNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No case {body.case_id}.") from error
 
@@ -56,9 +59,13 @@ async def start_meeting(body: StartMeeting, svc: ServicesDep) -> MeetingStarted:
 
 
 @router.post("/meetings/live", status_code=status.HTTP_201_CREATED)
-async def start_live_meeting(body: StartLiveMeeting, svc: ServicesDep) -> MeetingStarted:
+async def start_live_meeting(
+    body: StartLiveMeeting, svc: ServicesDep, user_id: UserIdDep
+) -> MeetingStarted:
     try:
-        meeting_id = await svc.meetings.start_live(body.evidence_case_id, body.participants)
+        meeting_id = await svc.meetings.start_live(
+            body.evidence_case_id, body.participants, user_id=user_id
+        )
     except CaseNotFoundError as error:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"No case {body.evidence_case_id}."
@@ -67,44 +74,38 @@ async def start_live_meeting(body: StartLiveMeeting, svc: ServicesDep) -> Meetin
     return MeetingStarted(meeting_id=meeting_id)
 
 
-@router.post("/meetings/{meeting_id}/segments", status_code=status.HTTP_201_CREATED)
-async def add_segment(meeting_id: str, body: NewSegment, svc: ServicesDep) -> Segment:
+@contextmanager
+def _live_meeting(meeting_id: str) -> Iterator[None]:
     try:
-        return svc.meetings.push(meeting_id, body.speaker, body.text)
+        yield
     except MeetingNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No meeting {meeting_id}.") from error
     except MeetingClosedError as error:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "This meeting isn't taking live speech."
         ) from error
+
+
+@router.post("/meetings/{meeting_id}/segments", status_code=status.HTTP_201_CREATED)
+async def add_segment(meeting_id: str, body: NewSegment, svc: ServicesDep) -> Segment:
+    with _live_meeting(meeting_id):
+        return svc.meetings.push(meeting_id, body.speaker, body.text)
 
 
 @router.put("/meetings/{meeting_id}/participants")
 async def set_participants(
     meeting_id: str, body: Annotated[list[Participant], Body(max_length=20)], svc: ServicesDep
 ) -> Health:
-    try:
+    with _live_meeting(meeting_id):
         svc.meetings.set_participants(meeting_id, body)
-    except MeetingNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No meeting {meeting_id}.") from error
-    except MeetingClosedError as error:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "This meeting isn't taking live speech."
-        ) from error
 
     return Health(ok=True)
 
 
 @router.post("/meetings/{meeting_id}/end")
 async def end_meeting(meeting_id: str, svc: ServicesDep) -> Health:
-    try:
+    with _live_meeting(meeting_id):
         svc.meetings.end(meeting_id)
-    except MeetingNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No meeting {meeting_id}.") from error
-    except MeetingClosedError as error:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "This meeting isn't taking live speech."
-        ) from error
 
     return Health(ok=True)
 
@@ -115,13 +116,13 @@ async def get_meeting(meeting_id: str, svc: ServicesDep) -> MeetingState:
 
 
 @router.get("/meetings/{meeting_id}/board")
-async def get_board(meeting_id: str, svc: ServicesDep) -> list[dict[str, JsonValue]]:
+async def get_board(meeting_id: str, svc: ServicesDep) -> list[Ticket]:
     _meeting(svc.meetings, meeting_id)
 
     return await svc.meetings.board(meeting_id)
 
 
-async def _meeting_run(svc: Services, meeting_id: str, evaluation_id: uuid.UUID) -> Approvers:
+async def _run_approvers(svc: Services, meeting_id: str, evaluation_id: uuid.UUID) -> Approvers:
     _meeting(svc.meetings, meeting_id)
     evaluation = await svc.repo.get_evaluation(evaluation_id)
 
@@ -136,7 +137,14 @@ async def _meeting_run(svc: Services, meeting_id: str, evaluation_id: uuid.UUID)
 @router.get("/meetings/{meeting_id}/runs/{evaluation_id}/approvers")
 async def get_approvers(meeting_id: str, evaluation_id: uuid.UUID, svc: ServicesDep) -> Approvers:
     """Who the policy lets decide this run, named from the meeting's roster."""
-    return await _meeting_run(svc, meeting_id, evaluation_id)
+    return await _run_approvers(svc, meeting_id, evaluation_id)
+
+
+def _refusal(approvers: Approvers, reviewer: str) -> str:
+    if approvers.proposed(reviewer):
+        return f"{reviewer} proposed this action and can't decide it."
+
+    return f"{reviewer} can't decide this. It needs {approvers.rule}."
 
 
 @router.post(
@@ -147,25 +155,15 @@ async def decide(
 ) -> ReviewRecord:
     """The meeting room's approve or reject: like the review queue's, but only for someone the
     policy lets decide (an engineer for a ticket, an attendee for a hold, the owner for a PR)."""
-    approvers = await _meeting_run(svc, meeting_id, evaluation_id)
+    approvers = await _run_approvers(svc, meeting_id, evaluation_id)
 
     if not approvers.allows(body.reviewer):
-        if any(same_person(body.reviewer, p) for p in approvers.proposers):
-            detail = f"{body.reviewer} proposed this action and can't decide it."
-        else:
-            detail = f"{body.reviewer} can't decide this. It needs {approvers.rule}."
-
-        raise HTTPException(status.HTTP_409_CONFLICT, detail)
+        raise HTTPException(status.HTTP_409_CONFLICT, _refusal(approvers, body.reviewer))
 
     try:
-        if body.decision == "approve":
-            return await svc.reviews.approve(evaluation_id, body.reviewer, body.note)
-
-        if body.outcome is None:
-            # A spoken reject has no outcome picker: it declines, and records no correction.
-            return await svc.reviews.decline(evaluation_id, body.reviewer, body.note)
-
-        return await svc.reviews.reject(evaluation_id, body.reviewer, body.note, body.outcome)
+        return await svc.reviews.decide(
+            evaluation_id, body.reviewer, body.decision, body.note, body.outcome
+        )
     except ReviewError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
 

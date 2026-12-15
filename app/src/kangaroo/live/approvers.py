@@ -1,32 +1,28 @@
-"""Who may approve a run, by the policy's tier table, worked out in code.
-
-No model is asked: the run already has its tier and proposers, and its case's evidence has the
-roster (roles, component owners), the hold's required attendees and the components a change
-touches. The pipeline only words the approver ("an engineer who is not a proposer"); this
-names them, for the meeting room's card and voice approvals.
-"""
+"""Who may approve a run, named in code from the policy's tier table and the case's evidence."""
 
 from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel, JsonValue
 
-from kangaroo.ai.agents.guards import APPROVERS
+from kangaroo.ai.agents.guards import APPROVERS, same_person
 from kangaroo.db.records import EvaluationRecord
 from kangaroo.db.repository import Repository
-from kangaroo.review import same_person
 
 
 class Approvers(BaseModel):
-    # Who the policy wants, in words.
+    """`rule` is who the policy wants, in words. `names` are the people on record who fit,
+    minus proposers; None when the tier names no one, so anyone but a proposer may decide."""
+
     rule: str
-    # The people on record who fit, minus proposers. None: the tier names no one in
-    # particular, so anyone who isn't a proposer may decide.
     names: list[str] | None
     proposers: list[str]
 
+    def proposed(self, person: str) -> bool:
+        return any(same_person(person, p) for p in self.proposers)
+
     def allows(self, person: str) -> bool:
-        if any(same_person(person, p) for p in self.proposers):
+        if self.proposed(person):
             return False
 
         return self.names is None or any(same_person(person, n) for n in self.names)
@@ -65,6 +61,10 @@ def _attendees(evidence: dict[str, JsonValue], roster: dict[str, dict[str, Any]]
     return [name for name in resolved if name]
 
 
+def _engineers(evidence: dict[str, JsonValue], roster: dict[str, dict[str, Any]]) -> list[str]:
+    return [str(v["name"]) for v in roster.values() if v.get("role") == "engineer"]
+
+
 def _owners(evidence: dict[str, JsonValue], roster: dict[str, dict[str, Any]]) -> list[str]:
     components: set[str] = set()
     repository = evidence.get("repository")
@@ -89,6 +89,9 @@ def _unique(names: Iterable[str]) -> list[str]:
     return seen
 
 
+_FITS = {"T2": _engineers, "T3": _attendees, "T4": _owners}
+
+
 def approvers_for(evaluation: EvaluationRecord, evidence: dict[str, JsonValue]) -> Approvers:
     tier = evaluation.tier or ""
     proposers = list(evaluation.proposers)
@@ -97,18 +100,11 @@ def approvers_for(evaluation: EvaluationRecord, evidence: dict[str, JsonValue]) 
     if rule is None:
         return Approvers(rule="anyone who is not a proposer", names=None, proposers=proposers)
 
-    roster = _roster(evidence)
+    approvers = Approvers(rule=rule, names=[], proposers=proposers)
+    fits = _FITS[tier](evidence, _roster(evidence))
+    approvers.names = [n for n in _unique(fits) if not approvers.proposed(n)]
 
-    if tier == "T2":
-        fits = [str(v["name"]) for v in roster.values() if v.get("role") == "engineer"]
-    elif tier == "T3":
-        fits = _attendees(evidence, roster)
-    else:
-        fits = _owners(evidence, roster)
-
-    eligible = [n for n in _unique(fits) if not any(same_person(n, p) for p in proposers)]
-
-    return Approvers(rule=rule, names=eligible, proposers=proposers)
+    return approvers
 
 
 async def load_approvers(repo: Repository, evaluation: EvaluationRecord) -> Approvers:

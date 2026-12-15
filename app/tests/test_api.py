@@ -6,92 +6,24 @@ from pathlib import Path
 
 import httpx
 import pytest
-from corpus import load_cases, load_golden_labels
-from fakes import FakeEmbedder, ScriptedModels, structured
-from fastapi import FastAPI
-from pydantic import SecretStr
+from fakes import (
+    CASE_IDS,
+    CASES,
+    ScriptedModels,
+    make_services,
+    open_client,
+    script,
+    settings,
+    start_and_wait,
+    wait_for_completion,
+)
 
-from kangaroo.ai.agents.graph import build_graph
-from kangaroo.ai.agents.runner import RunService, TooManyRunsError
-from kangaroo.ai.precedents import PrecedentIndex
-from kangaroo.api.services import Services
+from kangaroo.ai.agents.runner import TooManyRunsError
 from kangaroo.app import create_app
-from kangaroo.config import Role, Settings
-from kangaroo.db.memory import InMemoryRepository
-from kangaroo.live.meetings import MeetingService
-from kangaroo.models.agent_io import AdjudicatorOutput, IntakeResult, SupervisorDecision
-from kangaroo.policy import load_policy
-from kangaroo.review import ReviewService
-
-POLICY = load_policy()
-CASES = {case.id: case for case in load_cases()}
-CASE_IDS = {"K-012", "K-045", "K-063", "K-109"}
-GOLDEN = [label for label in load_golden_labels() if label.case_id in CASE_IDS]
-
-
-def script(
-    tier: str, rules: list[str], proposer: str = "Tom Ricci", runs: int = 1
-) -> ScriptedModels:
-    """Scripted models for `runs` runs that adjudicate straight from the transcript."""
-    intake = IntakeResult(
-        action_class=tier,
-        action_summary="do the candidate action",
-        proposers=[proposer],
-        cited_segment_ids=[],
-    )
-    verdict = AdjudicatorOutput(
-        verdict="violation" if rules else "no_violation",
-        broken_rule_ids=rules,
-        rationale="because of the transcript",
-    )
-
-    return ScriptedModels(
-        {
-            Role.INTAKE: [structured(intake)] * runs,
-            Role.SUPERVISOR: [
-                structured(SupervisorDecision(next_step="adjudicate", reason="enough"))
-            ]
-            * runs,
-            Role.EVIDENCE: [],
-            Role.ADJUDICATOR: [structured(verdict)] * runs,
-        }
-    )
 
 
 def t1_script() -> ScriptedModels:
     return script("T1", ["R1.1"])
-
-
-async def make_services(models: ScriptedModels, max_concurrent: int = 2) -> Services:
-    repo = InMemoryRepository()
-    await repo.upsert_cases([CASES[c] for c in sorted(CASE_IDS)], source="corpus")
-    await repo.upsert_golden_labels(GOLDEN)
-    index = PrecedentIndex(FakeEmbedder(), repo)
-    graph = build_graph(models, POLICY, index)
-    runs = RunService(repo, graph, POLICY, models.model_names(), max_concurrent, index)
-
-    return Services(
-        repo=repo,
-        runs=runs,
-        policy=POLICY,
-        reviews=ReviewService(repo, POLICY),
-        meetings=MeetingService(repo, runs, models),
-    )
-
-
-def settings(token: str = "") -> Settings:
-    return Settings(_env_file=None, kangaroo_access_token=SecretStr(token))
-
-
-async def open_client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-    """httpx doesn't run ASGI lifespan events, so run them around the client."""
-    transport = httpx.ASGITransport(app)
-
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=transport, base_url="http://test") as client,
-    ):
-        yield client
 
 
 @pytest.fixture
@@ -100,18 +32,6 @@ async def client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
 
     async for test_client in open_client(app):
         yield test_client
-
-
-async def wait_for_completion(client: httpx.AsyncClient, evaluation_id: str) -> dict:
-    for _ in range(200):
-        body = (await client.get(f"/api/runs/{evaluation_id}")).json()
-
-        if body["evaluation"]["status"] != "running":
-            return body
-
-        await asyncio.sleep(0.01)
-
-    raise AssertionError("run did not finish")
 
 
 async def test_health_and_cases(client: httpx.AsyncClient) -> None:
@@ -134,12 +54,19 @@ async def test_create_custom_case(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/cases/C-001")).json()["source"] == "custom"
 
 
-async def start_and_wait(client: httpx.AsyncClient, case_id: str) -> dict:
-    started = await client.post("/api/runs", json={"case_id": case_id})
+async def test_runs_build_memory_per_user(client: httpx.AsyncClient) -> None:
+    ana = {"x-user-id": "ana"}
+    started = await client.post("/api/runs", json={"case_id": "K-012"}, headers=ana)
+    detail = await wait_for_completion(client, started.json()["evaluation_id"])
 
-    assert started.status_code == 202
+    for_ana = (await client.get("/api/precedents", headers=ana)).json()
+    for_ben = (await client.get("/api/precedents", headers={"x-user-id": "ben"})).json()
+    bad_user = await client.get("/api/precedents", headers={"x-user-id": "no spaces"})
 
-    return await wait_for_completion(client, started.json()["evaluation_id"])
+    assert detail["evaluation"]["user_id"] == "ana"
+    assert [p["case_id"] for p in for_ana] == ["K-012"]
+    assert for_ben == []
+    assert bad_user.status_code == 422
 
 
 def review_url(detail: dict) -> str:

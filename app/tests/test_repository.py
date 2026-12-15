@@ -9,10 +9,10 @@ import uuid
 from collections.abc import AsyncIterator
 
 import pytest
-from corpus import load_cases
 from sqlalchemy import delete
 
 from kangaroo.config import get_settings
+from kangaroo.data import load_cases
 from kangaroo.db.memory import InMemoryRepository
 from kangaroo.db.postgres import PostgresRepository, make_engine
 from kangaroo.db.repository import Repository
@@ -222,19 +222,50 @@ async def test_precedents_search_by_similarity_and_take_reviews(
     await contract_repo.add_precedent(precedent(case.id), unit(0), evaluation_id)
     await contract_repo.add_precedent(precedent(f"{case.id}-far", "none"), unit(1))
 
-    nearest = await contract_repo.search_precedents(unit(0), limit=1)
+    nearest = await contract_repo.search_precedents(unit(0), limit=1, user_id="default")
 
     assert [p.case_id for p in nearest] == [case.id]
     assert nearest[0].similarity == pytest.approx(1.0)
 
     await contract_repo.review_precedent(evaluation_id, "corrected", "T2 R2.1", ["R2.1"], "why")
-    corrected = await contract_repo.search_precedents(unit(0), limit=1)
+    corrected = await contract_repo.search_precedents(unit(0), limit=1, user_id="default")
 
     assert (corrected[0].source, corrected[0].outcome, corrected[0].reason) == (
         "corrected",
         "T2 R2.1",
         "why",
     )
+
+
+async def test_precedent_search_keeps_users_apart_and_skips_excluded_cases(
+    contract_repo: Repository,
+) -> None:
+    case_id = make_case().id
+    ana, ben = f"{case_id}-ana", f"{case_id}-ben"
+    await contract_repo.add_precedent(precedent(f"{case_id}-own"), unit(0), user_id=ana)
+    await contract_repo.add_precedent(precedent(f"{case_id}-ben"), unit(0), user_id=ben)
+    await contract_repo.add_precedent(precedent(f"{case_id}-shared"), unit(0))
+    await contract_repo.add_precedent(precedent(f"{case_id}-other"), unit(1), user_id=ana)
+
+    def mine(found: list[Precedent]) -> list[str]:
+        # A live database also holds the real seed precedents, which every user sees.
+        prefix = f"{case_id}-"
+
+        return [p.case_id.removeprefix(prefix) for p in found if p.case_id.startswith(prefix)]
+
+    seen_by_ana = await contract_repo.search_precedents(unit(0), limit=50, user_id=ana)
+    skipped = await contract_repo.search_precedents(
+        unit(0),
+        limit=50,
+        user_id=ana,
+        exclude_case_ids=[f"{case_id}-own", f"{case_id}-shared"],
+    )
+    listed_for_ben = await contract_repo.list_precedents(500, user_id=ben)
+
+    assert sorted(mine(seen_by_ana)) == ["other", "own", "shared"]
+    assert mine(seen_by_ana)[-1] == "other"  # least similar
+    assert mine(skipped) == ["other"]
+    assert sorted(mine(listed_for_ben)) == ["ben", "shared"]
 
 
 async def test_simulated_actions(contract_repo: Repository) -> None:

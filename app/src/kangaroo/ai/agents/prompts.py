@@ -37,7 +37,7 @@ EVIDENCE_TASKS = """- duplicate_search: search open tickets for a matching defec
 
 
 def rules_text(policy: Policy, tier: Tier) -> str:
-    return "\n".join(f"{r.id} · {r.name}. {r.text}" for r in policy.rules_for({tier}))
+    return "\n".join(f"{r.id} · {r.name}. {r.text}" for r in policy.rules_for(tier))
 
 
 def tiers_text(policy: Policy) -> str:

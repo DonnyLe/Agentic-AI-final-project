@@ -35,6 +35,11 @@ class EvidenceRequest(BaseModel):
 
 class RunState(BaseModel):
     case: Case
+    # Whose precedents the run searches; its own decision is saved under the same user.
+    user_id: str
+    # Cases whose precedents the search skips: this case, and the stored case a meeting
+    # cut it from, so a run never reads its own answer back.
+    exclude_case_ids: list[str] = Field(default_factory=list)
     intake: IntakeResult | None = None
     supervisor: SupervisorDecision | None = None
     findings: list[EvidenceFinding] = Field(default_factory=list)
@@ -59,7 +64,11 @@ def emit(node: str, kind: TraceKind, message: str, **payload: JsonValue) -> None
     get_stream_writer()(TraceEvent(node=node, kind=kind, message=message, payload=payload))
 
 
-add_flag = guards.add_flag
+def _failure_update(state: RunState, policy: Policy, reason: str) -> Update:
+    tier = state.intake.action_class if state.intake else None
+    flags = guards.add_flag(state.flags, guards.FLAG_AGENT_ERROR)
+
+    return {"decision": guards.needs_review(reason, policy, tier=tier, flags=flags)}
 
 
 def guarded(name: str, policy: Policy) -> Callable[[Node], Node]:
@@ -89,12 +98,7 @@ def guarded(name: str, policy: Policy) -> Callable[[Node], Node]:
                     reason = f"{name} failed: {type(error).__name__}: {error}"
                     emit(name, TraceKind.ERROR, f"{reason} (attempt {attempt} of {MAX_ATTEMPTS})")
 
-            tier = state.intake.action_class if state.intake else None
-            flags = add_flag(state.flags, guards.FLAG_AGENT_ERROR)
-            reason = f"{reason} ({MAX_ATTEMPTS} attempts)"
-            decision = guards.needs_review(reason, policy, tier=tier, flags=flags)
-
-            return {"decision": decision}
+            return _failure_update(state, policy, f"{reason} ({MAX_ATTEMPTS} attempts)")
 
         return run
 

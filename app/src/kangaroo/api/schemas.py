@@ -65,9 +65,7 @@ class PolicyView(BaseModel):
 
 class VoiceSessionRequest(BaseModel):
     evaluation_id: uuid.UUID
-    # Who might answer: one approver, or (auto-ask) everyone at the laptop. Only those the
-    # policy lets decide this run end up in the session.
-    approver: str = Field(default="", max_length=128)
+    # Only those the policy lets decide this run end up in the session.
     approvers: list[Annotated[str, StringConstraints(max_length=128)]] = Field(
         default_factory=list, max_length=20
     )
@@ -79,24 +77,7 @@ class VoiceSession(BaseModel):
     dynamic_variables: dict[str, str]
 
 
-class VoiceDecision(BaseModel):
-    """The webhook tool's body. The token, not the model, says which run this decides."""
-
-    session_token: str
-    decision: ReviewChoice
-    reason: str = Field(default="", max_length=2000)
-    # Who is deciding, when the session named several people.
-    approver: str = Field(default="", max_length=128)
-
-
-class VoiceDecisionResult(BaseModel):
-    recorded: bool
-    decision: ReviewChoice
-    message: str
-
-
 class StartMeeting(BaseModel):
-    # A stored case whose transcript is replayed as a live meeting.
     case_id: str
     delay_seconds: float = Field(default=2.0, ge=0, le=30)
 
@@ -106,10 +87,9 @@ class MeetingStarted(BaseModel):
 
 
 class StartLiveMeeting(BaseModel):
-    # A stored case whose roster and tickets stand in for the team's systems. None starts
-    # from a blank ticket board.
+    # A stored case whose roster and tickets stand in for the team's systems. None starts a
+    # blank board, whose roster is the participants.
     evidence_case_id: str | None = None
-    # Who is at the laptop, with their roles; a blank board's roster comes from them.
     participants: list[Participant] = Field(default_factory=list, max_length=20)
 
 

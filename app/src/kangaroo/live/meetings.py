@@ -1,15 +1,9 @@
-"""Runs a live meeting: transcript in, actions detected, runs started, approval prompts out.
-
-A meeting keeps an ordered list of events (segments heard, actions detected, checks started,
-prompts ready). The UI replays and follows that list. Detected actions become ordinary cases
-and runs, so approval uses the same review code as the reviewer's queue.
-"""
+"""Runs a meeting: transcript in, actions detected and checked as ordinary runs, prompts out."""
 
 import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
-from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, JsonValue
@@ -21,13 +15,16 @@ from kangaroo.db.repository import Repository
 from kangaroo.live.board import (
     BLANK_BOARD_ID,
     Participant,
+    Ticket,
     blank_case,
     board_evidence,
     filed_tickets,
+    live_fields,
 )
 from kangaroo.live.detector import detect_actions
 from kangaroo.live.source import QueueSource, ReplaySource, TranscriptSource
 from kangaroo.models.case import Case, Segment
+from kangaroo.models.precedent import DEFAULT_USER
 from kangaroo.voice import can_use_voice
 
 logger = logging.getLogger(__name__)
@@ -57,6 +54,8 @@ class MeetingEvent(BaseModel):
 class MeetingState(BaseModel):
     id: str
     source_case_id: str
+    # Whose precedent memory the meeting's runs use.
+    user_id: str = DEFAULT_USER
     status: MeetingStatus
     events: list[MeetingEvent]
 
@@ -89,9 +88,10 @@ class MeetingService:
         # Picking a case ID and saving the case must not interleave between meetings.
         self._case_lock = asyncio.Lock()
 
-    async def start_replay(self, source_case_id: str, delay_seconds: float = 2.0) -> str:
-        """Replay a stored case's transcript as a live meeting. Its evidence stands in for
-        the team's roster and tickets, which a real meeting would look up."""
+    async def start_replay(
+        self, source_case_id: str, delay_seconds: float = 2.0, user_id: str = DEFAULT_USER
+    ) -> str:
+        """Replay a stored case's transcript; its evidence stands in for the team's systems."""
         stored = await self.repo.get_case(source_case_id)
 
         if stored is None:
@@ -99,44 +99,32 @@ class MeetingService:
 
         source = ReplaySource(stored.case.content.segments, delay_seconds)
 
-        return self.start(stored, source)
+        return self._start(stored, source, user_id=user_id)
 
     async def start_live(
-        self, evidence_case_id: str | None = None, participants: Sequence[Participant] = ()
+        self,
+        evidence_case_id: str | None = None,
+        participants: Sequence[Participant] = (),
+        user_id: str = DEFAULT_USER,
     ) -> str:
-        """A meeting fed by `push`. The roster and tickets come from a stored case, standing
-        in for the team's systems, or with no case from a blank board that fills up with
-        the tickets filed during the meeting. The date and type describe the live meeting."""
+        """A meeting fed by `push`, on a stored case's systems or on a blank board."""
         meeting_id = uuid.uuid4().hex[:12]
         self._people[meeting_id] = list(participants)
 
         if evidence_case_id is None:
-            source = QueueSource()
-            self._live[meeting_id] = source
+            stored = blank_case(meeting_id)
+        else:
+            found = await self.repo.get_case(evidence_case_id)
 
-            return self.start(blank_case(meeting_id), source, meeting_id)
+            if found is None:
+                raise CaseNotFoundError(evidence_case_id)
 
-        stored = await self.repo.get_case(evidence_case_id)
+            stored = _as_live(found, meeting_id)
 
-        if stored is None:
-            raise CaseNotFoundError(evidence_case_id)
-
-        today = date.today()
-        content = stored.case.content.model_copy(
-            update={
-                "meeting_id": f"LIVE-{meeting_id}",
-                "meeting_type": "live",
-                "meeting_date": today,
-                "meeting_weekday": today.strftime("%A"),
-            }
-        )
-        live = stored.model_copy(
-            update={"case": stored.case.model_copy(update={"content": content})}
-        )
         source = QueueSource()
         self._live[meeting_id] = source
 
-        return self.start(live, source, meeting_id)
+        return self._start(stored, source, meeting_id, user_id)
 
     def push(self, meeting_id: str, speaker: str, text: str) -> Segment:
         return self._open_source(meeting_id).add(speaker, text)
@@ -162,10 +150,17 @@ class MeetingService:
 
         return source
 
-    def start(self, stored: StoredCase, source: TranscriptSource, meeting_id: str = "") -> str:
+    def _start(
+        self,
+        stored: StoredCase,
+        source: TranscriptSource,
+        meeting_id: str = "",
+        user_id: str = DEFAULT_USER,
+    ) -> str:
         meeting = MeetingState(
             id=meeting_id or uuid.uuid4().hex[:12],
             source_case_id=stored.case.id,
+            user_id=user_id,
             status="running",
             events=[],
         )
@@ -190,9 +185,9 @@ class MeetingService:
     def has_run(self, meeting_id: str, evaluation_id: uuid.UUID) -> bool:
         return evaluation_id in self._runs.get(meeting_id, [])
 
-    async def board(self, meeting_id: str) -> list[dict[str, JsonValue]]:
+    async def board(self, meeting_id: str) -> list[Ticket]:
         """Tickets filed by this meeting's approved runs, oldest first."""
-        tickets: list[dict[str, JsonValue]] = []
+        tickets: list[Ticket] = []
 
         for evaluation_id in self._runs.get(meeting_id, []):
             tickets.extend(filed_tickets(await self.repo.list_actions(evaluation_id)))
@@ -220,8 +215,7 @@ class MeetingService:
         known: list[str] = []
         watchers: list[asyncio.Task[None]] = []
         since_detection = 0
-        # One detection pass at a time, in the background: a slow or rate-limited model must
-        # never hold up the transcript. Lines heard meanwhile go to the next pass.
+        # One background pass at a time, so a slow model never holds up the transcript.
         detecting: asyncio.Task[None] | None = None
 
         try:
@@ -230,7 +224,7 @@ class MeetingService:
                 since_detection += 1
                 self._emit(meeting, "segment", **segment.model_dump())
 
-                if since_detection >= self.detect_every and (detecting is None or detecting.done()):
+                if self._detection_due(since_detection, detecting):
                     since_detection = 0
                     detecting = asyncio.create_task(
                         self._detect_safely(meeting, stored, list(heard), known, watchers)
@@ -246,18 +240,22 @@ class MeetingService:
             meeting.status = "done"
             self._emit(meeting, "done")
         except asyncio.CancelledError:
-            self._cancel([detecting, *watchers] if detecting else watchers)
+            self._cancel(detecting, watchers)
             raise
         except Exception as error:
             logger.exception("meeting %s failed", meeting.id)
-            self._cancel([detecting, *watchers] if detecting else watchers)
+            self._cancel(detecting, watchers)
             meeting.status = "failed"
             self._emit(meeting, "failed", message=f"{type(error).__name__}: {error}")
 
+    def _detection_due(self, since_detection: int, detecting: asyncio.Task[None] | None) -> bool:
+        return since_detection >= self.detect_every and (detecting is None or detecting.done())
+
     @staticmethod
-    def _cancel(watchers: list[asyncio.Task[None]]) -> None:
-        for watcher in watchers:
-            watcher.cancel()
+    def _cancel(detecting: asyncio.Task[None] | None, watchers: list[asyncio.Task[None]]) -> None:
+        for task in [detecting, *watchers]:
+            if task is not None:
+                task.cancel()
 
     async def _detect_safely(
         self,
@@ -287,35 +285,49 @@ class MeetingService:
         for found in await detect_actions(self.models, recent, known):
             action = found.candidate_action
             known.append(action)
-            update: dict[str, object] = {"segments": recent, "candidate_action": action}
-
-            if stored.case.id == BLANK_BOARD_ID:
-                update["evidence"] = board_evidence(
-                    self._people.get(meeting.id, []),
-                    heard,
-                    await self.board(meeting.id),
-                    action,
-                )
-
-            content = stored.case.content.model_copy(update=update)
-
-            async with self._case_lock:
-                case = Case(id=await self.repo.next_custom_case_id(), content=content)
-                await self.repo.upsert_cases([case], source="custom")
-
+            case = await self._save_case(meeting, stored, recent, heard, action)
             self._emit(meeting, "detected", case_id=case.id, action=action)
+            watchers.append(await self._start_check(meeting, case, action))
 
-            evaluation_id = await self.runs.start(case.id, queue=True)
-            self._runs.setdefault(meeting.id, []).append(evaluation_id)
-            self._emit(
-                meeting,
-                "checking",
-                case_id=case.id,
-                action=action,
-                evaluation_id=str(evaluation_id),
-            )
-            # Tracked at once, so a later failure can't orphan it or lose its prompt.
-            watchers.append(asyncio.create_task(self._watch(meeting, evaluation_id, case, action)))
+    async def _save_case(
+        self,
+        meeting: MeetingState,
+        stored: StoredCase,
+        recent: list[Segment],
+        heard: Sequence[Segment],
+        action: str,
+    ) -> Case:
+        update: dict[str, object] = {"segments": recent, "candidate_action": action}
+
+        if stored.case.id == BLANK_BOARD_ID:
+            people = self._people.get(meeting.id, [])
+            tickets = await self.board(meeting.id)
+            update["evidence"] = board_evidence(people, heard, tickets, action)
+
+        content = stored.case.content.model_copy(update=update)
+
+        async with self._case_lock:
+            case = Case(id=await self.repo.next_custom_case_id(), content=content)
+            await self.repo.upsert_cases([case], source="custom")
+
+        return case
+
+    async def _start_check(
+        self, meeting: MeetingState, case: Case, action: str
+    ) -> asyncio.Task[None]:
+        evaluation_id = await self.runs.start(
+            case.id, queue=True, user_id=meeting.user_id, source_case_id=meeting.source_case_id
+        )
+        self._runs.setdefault(meeting.id, []).append(evaluation_id)
+        self._emit(
+            meeting,
+            "checking",
+            case_id=case.id,
+            action=action,
+            evaluation_id=str(evaluation_id),
+        )
+
+        return asyncio.create_task(self._watch(meeting, evaluation_id, case, action))
 
     async def _watch(
         self, meeting: MeetingState, evaluation_id: uuid.UUID, case: Case, action: str
@@ -337,21 +349,8 @@ class MeetingService:
 
             return
 
-        if evaluation is None or evaluation.status != "completed":
-            error = evaluation.error if evaluation and evaluation.error else "The check failed."
-            self._emit(meeting, "run_failed", message=error, **base)
-        elif evaluation.review_status == "pending":
-            self._emit(
-                meeting,
-                "prompt",
-                label=evaluation.label,
-                summary=evaluation.proposed_action.summary if evaluation.proposed_action else "",
-                proposers=list(evaluation.proposers),
-                voice_ok=can_use_voice(evaluation),
-                **base,
-            )
-        else:
-            self._emit(meeting, "settled", label=evaluation.label, **base)
+        kind, data = _outcome_event(evaluation)
+        self._emit(meeting, kind, **data, **base)
 
     async def _finished(self, evaluation_id: uuid.UUID) -> EvaluationRecord | None:
         async with asyncio.timeout(self.run_timeout_seconds):
@@ -362,3 +361,30 @@ class MeetingService:
                     return evaluation
 
                 await asyncio.sleep(self.poll_seconds)
+
+
+def _as_live(stored: StoredCase, meeting_id: str) -> StoredCase:
+    """A stored case's systems, used by a live meeting held today."""
+    content = stored.case.content.model_copy(update=live_fields(meeting_id))
+
+    return stored.model_copy(update={"case": stored.case.model_copy(update={"content": content})})
+
+
+def _outcome_event(evaluation: EvaluationRecord | None) -> tuple[EventKind, dict[str, JsonValue]]:
+    """How a finished run shows up in the meeting: failed, waiting for approval, or settled."""
+    if evaluation is None or evaluation.status != "completed":
+        error = evaluation.error if evaluation and evaluation.error else "The check failed."
+
+        return "run_failed", {"message": error}
+
+    if evaluation.review_status == "pending":
+        action = evaluation.proposed_action
+
+        return "prompt", {
+            "label": evaluation.label,
+            "summary": action.summary if action else "",
+            "proposers": list(evaluation.proposers),
+            "voice_ok": can_use_voice(evaluation),
+        }
+
+    return "settled", {"label": evaluation.label}

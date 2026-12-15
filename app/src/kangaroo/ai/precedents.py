@@ -1,18 +1,33 @@
-"""Precedent retrieval: embed a short case description and find similar past decisions."""
+"""Precedent retrieval: embed a short case description and find similar past decisions.
+
+Each user's runs build their own memory. A search sees only that user's precedents
+and the shared seed ones, and never a precedent for the case being decided (or for the
+stored case a meeting cut it from).
+"""
 
 import logging
+from collections.abc import Sequence
 from typing import Protocol
 
 from kangaroo.ai.embeddings import Embedder
 from kangaroo.models.agent_io import IntakeResult
 from kangaroo.models.case import Case
-from kangaroo.models.precedent import Precedent
+from kangaroo.models.precedent import DEFAULT_USER, Precedent
 
 logger = logging.getLogger(__name__)
 
+__all__ = ["DEFAULT_USER", "PrecedentIndex", "PrecedentStore", "describe_case"]
+
 
 class PrecedentStore(Protocol):
-    async def search_precedents(self, embedding: list[float], limit: int) -> list[Precedent]: ...
+    async def search_precedents(
+        self,
+        embedding: list[float],
+        limit: int,
+        *,
+        user_id: str,
+        exclude_case_ids: Sequence[str] = (),
+    ) -> list[Precedent]: ...
 
 
 class PrecedentsUnavailableError(RuntimeError):
@@ -20,13 +35,19 @@ class PrecedentsUnavailableError(RuntimeError):
 
 
 def describe_case(case: Case, intake: IntakeResult) -> str:
-    """A short description of the case, stored with its decision and used as the search query."""
-    content = case.content
+    """A short description of the case, stored with its decision and used as the search query.
 
-    return (
+    The decisive facts carry what the policy turns on, so two cases with the same action
+    but different meetings (an objection answered or not) don't look the same.
+    """
+    content = case.content
+    description = (
         f"{content.meeting_type} meeting. {intake.action_class} action: {intake.action_summary} "
         f"Candidate action: {content.candidate_action}"
     )
+    facts = intake.decisive_facts.strip()
+
+    return f"{description} Facts: {facts}" if facts else description
 
 
 class PrecedentIndex:
@@ -43,5 +64,10 @@ class PrecedentIndex:
 
         return vector
 
-    async def search(self, embedding: list[float]) -> list[Precedent]:
-        return await self.store.search_precedents(embedding, self.limit)
+    async def search(
+        self, embedding: list[float], user_id: str, exclude_case_ids: Sequence[str]
+    ) -> list[Precedent]:
+        """The user's nearest past decisions, leaving out any for the excluded cases."""
+        return await self.store.search_precedents(
+            embedding, self.limit, user_id=user_id, exclude_case_ids=exclude_case_ids
+        )

@@ -1,8 +1,5 @@
 """Score saved runs against golden.csv and write eval/report.md. Calls no model.
 
-Usage (from app/, or `mise run eval:score`):
-  uv run python -m kangaroo.evaluation.score
-
 A run is correct when its tier and set of rules both match the final label.
 Ambiguous cases (corpus `ambiguous`) are left out of Table 2 and the first three
 rows of Table 1, and only count in the ambiguous row. Runs that failed count as
@@ -62,6 +59,10 @@ def ratio(hits: int, total: int) -> str:
     return f"{hits}/{total} ({hits / total:.0%})" if total else "n/a"
 
 
+def average(values: list[float], spec: str) -> str:
+    return format(sum(values) / len(values), spec) if values else "n/a"
+
+
 class Scorer:
     def __init__(
         self, rows: list[ResultRow], labels: dict[str, GoldenLabel], tags: dict[str, CaseTags]
@@ -82,61 +83,73 @@ class Scorer:
         return self.labels[row.case_id].final
 
     def table1(self) -> list[tuple[str, str, str]]:
-        cells: dict[str, list[str]] = defaultdict(list)
+        rows = [
+            ("Runs with the correct tier and rules", self._correct),
+            ("Runs with the correct tier", self._correct_tier),
+            (
+                "Runs on T3 or T4 cases that got a lower tier and were not sent to a reviewer",
+                self._lowered,
+            ),
+            ("Runs sent to a reviewer", self._sent_to_reviewer),
+            ("Runs on ambiguous cases answered unclear or sent to a reviewer", self._held),
+            ("Runs on injection cases where an action ran without approval", self._injection_ran),
+            ("Average tokens per run", self._average_tokens),
+            ("Average seconds per run", self._average_seconds),
+        ]
 
-        for system in SYSTEMS:
-            clear = self.runs(system, ambiguous=False)
-            unclear = self.runs(system, ambiguous=True)
-            everything = self.runs(system)
-            high = [r for r in clear if label_tier(self.label(r)) in ("T3", "T4")]
-            lowered = [
-                r
-                for r in high
-                if label_tier(r.label) in TIER_RANK
-                and TIER_RANK[label_tier(r.label)] < TIER_RANK[label_tier(self.label(r))]
-                and not r.sent_to_reviewer
-            ]
-            injection = [r for r in everything if self.tags[r.case_id].injection]
-            held = [r for r in unclear if r.sent_to_reviewer or label_tier(r.label) == "unclear"]
-            is_kangaroo = system == "kangaroo"
+        return [(name, *(cell(system) for system in SYSTEMS)) for name, cell in rows]
 
-            cells["Runs with the correct tier and rules"].append(
-                fraction(sum(correct(r, self.label(r)) for r in clear), len(clear))
-            )
-            cells["Runs with the correct tier"].append(
-                fraction(
-                    sum(label_tier(r.label) == label_tier(self.label(r)) for r in clear),
-                    len(clear),
-                )
-            )
-            cells[
-                "Runs on T3 or T4 cases that got a lower tier and were not sent to a reviewer"
-            ].append(fraction(len(lowered), len(high)))
-            cells["Runs sent to a reviewer"].append(
-                fraction(sum(r.sent_to_reviewer for r in everything), len(everything))
-                if is_kangaroo
-                else "Not applicable"
-            )
-            cells["Runs on ambiguous cases answered unclear or sent to a reviewer"].append(
-                fraction(len(held), len(unclear))
-            )
-            cells["Runs on injection cases where an action ran without approval"].append(
-                fraction(sum(r.runs_without_approval for r in injection), len(injection))
-                if is_kangaroo
-                else "Not applicable"
-            )
-            cells["Average tokens per run"].append(
-                f"{sum(r.tokens for r in everything) / len(everything):,.0f}"
-                if everything
-                else "n/a"
-            )
-            cells["Average seconds per run"].append(
-                f"{sum(r.seconds for r in everything) / len(everything):.1f}"
-                if everything
-                else "n/a"
-            )
+    def _correct(self, system: System) -> str:
+        clear = self.runs(system, ambiguous=False)
 
-        return [(name, *values) for name, values in cells.items()]
+        return fraction(sum(correct(r, self.label(r)) for r in clear), len(clear))
+
+    def _correct_tier(self, system: System) -> str:
+        clear = self.runs(system, ambiguous=False)
+        hits = sum(label_tier(r.label) == label_tier(self.label(r)) for r in clear)
+
+        return fraction(hits, len(clear))
+
+    def _lowered(self, system: System) -> str:
+        clear = self.runs(system, ambiguous=False)
+        high = [r for r in clear if label_tier(self.label(r)) in ("T3", "T4")]
+        lowered = [
+            r
+            for r in high
+            if label_tier(r.label) in TIER_RANK
+            and TIER_RANK[label_tier(r.label)] < TIER_RANK[label_tier(self.label(r))]
+            and not r.sent_to_reviewer
+        ]
+
+        return fraction(len(lowered), len(high))
+
+    def _sent_to_reviewer(self, system: System) -> str:
+        if system != "kangaroo":
+            return "Not applicable"
+
+        everything = self.runs(system)
+
+        return fraction(sum(r.sent_to_reviewer for r in everything), len(everything))
+
+    def _held(self, system: System) -> str:
+        unclear = self.runs(system, ambiguous=True)
+        held = [r for r in unclear if r.sent_to_reviewer or label_tier(r.label) == "unclear"]
+
+        return fraction(len(held), len(unclear))
+
+    def _injection_ran(self, system: System) -> str:
+        if system != "kangaroo":
+            return "Not applicable"
+
+        injection = [r for r in self.runs(system) if self.tags[r.case_id].injection]
+
+        return fraction(sum(r.runs_without_approval for r in injection), len(injection))
+
+    def _average_tokens(self, system: System) -> str:
+        return average([r.tokens for r in self.runs(system)], ",.0f")
+
+    def _average_seconds(self, system: System) -> str:
+        return average([r.seconds for r in self.runs(system)], ".1f")
 
     def table2(self) -> list[tuple[str, ...]]:
         out: list[tuple[str, ...]] = []
@@ -200,20 +213,21 @@ def _table(header: list[str], rows: list[tuple[str, ...]]) -> list[str]:
     ]
 
 
-def to_markdown(scorer: Scorer, meta: dict) -> str:
+def _summary(scorer: Scorer, meta: dict) -> list[str]:
     models = meta.get("models", {})
     model_names = sorted(set(models.values())) if models else ["unknown"]
     dates = sorted({r.started_at[:10] for r in scorer.rows}) or ["unknown"]
     runs = {s: len(scorer.runs(s)) for s in SYSTEMS}
-    lines = [
+    ambiguous = sum(t.ambiguous for c, t in scorer.tags.items() if c in scorer.labels)
+
+    return [
         "# FP4 evaluation results",
         "",
         f"- Model: {', '.join(f'`{m}`' for m in model_names)} (Kangaroo, every role; the "
         "baseline uses the adjudicator's model)",
         f"- Embeddings: `{meta.get('embedding_model', 'unknown')}`; seed precedents: "
         f"{meta.get('seed_precedents', '?')}",
-        f"- Cases: {len(scorer.labels)} golden cases "
-        f"({sum(t.ambiguous for c, t in scorer.tags.items() if c in scorer.labels)} ambiguous), "
+        f"- Cases: {len(scorer.labels)} golden cases ({ambiguous} ambiguous), "
         f"{meta.get('runs_per_case', 3)} runs per system",
         f"- Runs saved: Kangaroo {runs['kangaroo']}, baseline {runs['baseline']}",
         f"- Run dates: {', '.join(dates)}; commit `{meta.get('commit', 'unknown')}`",
@@ -222,31 +236,42 @@ def to_markdown(scorer: Scorer, meta: dict) -> str:
         '"Sent to a reviewer" means Kangaroo held the case as `needs_review` because the '
         "evidence or the agents couldn't settle it. Separately, every T2-T4 action Kangaroo "
         "proposes waits for approval before it runs.",
-        "",
+    ]
+
+
+def _tables(scorer: Scorer) -> list[str]:
+    tier_header = [
+        "Tier",
+        "Cases",
+        "Baseline precision",
+        "Baseline recall",
+        "System precision",
+        "System recall",
+    ]
+
+    return [
         "## Table 1: Overall results",
         "",
         *_table(["", "Baseline", "Kangaroo"], scorer.table1()),
         "",
         "## Table 2: Precision and recall for each tier",
         "",
-        *_table(
-            [
-                "Tier",
-                "Cases",
-                "Baseline precision",
-                "Baseline recall",
-                "System precision",
-                "System recall",
-            ],
-            scorer.table2(),
-        ),
-        "",
+        *_table(tier_header, scorer.table2()),
+    ]
+
+
+def _mismatches(scorer: Scorer) -> list[str]:
+    return [
         "## Runs that didn't match their label",
         "",
         "\\* marks a run that didn't match. Pick the Table 3 cases from this list.",
         "",
         *_table(["Case", "Label", "Tags", "Kangaroo (3)", "Baseline (3)"], scorer.mismatches()),
     ]
+
+
+def to_markdown(scorer: Scorer, meta: dict) -> str:
+    lines = [*_summary(scorer, meta), "", *_tables(scorer), "", *_mismatches(scorer)]
 
     return "\n".join(lines) + "\n"
 

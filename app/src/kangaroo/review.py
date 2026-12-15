@@ -7,8 +7,9 @@ the reviewer's decision.
 import json
 import uuid
 
+from kangaroo.ai.agents.guards import same_person
 from kangaroo.ai.tools.actions import build_action_tool
-from kangaroo.db.records import ActionRecord, EvaluationRecord, ReviewRecord
+from kangaroo.db.records import ActionRecord, EvaluationRecord, ReviewChoice, ReviewRecord
 from kangaroo.db.repository import Repository
 from kangaroo.models.decision import Operation, ProposedAction, ReviewStatus, Verdict
 from kangaroo.models.golden import normalize_label
@@ -35,12 +36,8 @@ def outcome_problems(outcome: str, policy: Policy) -> list[str]:
     return [
         f"{rule} is not a {tier} rule."
         for rule in rules
-        if not policy.has_rule(rule) or policy.rules[rule].tier != tier
+        if rule not in policy.rules or policy.rules[rule].tier != tier
     ]
-
-
-def same_person(a: str, b: str) -> bool:
-    return " ".join(a.lower().split()) == " ".join(b.lower().split())
 
 
 async def execute(
@@ -150,3 +147,20 @@ class ReviewService:
         await self._claim(evaluation_id, "rejected")
 
         return await self.repo.add_review(evaluation_id, "reject", reviewer, note)
+
+    async def decide(
+        self,
+        evaluation_id: uuid.UUID,
+        reviewer: str,
+        decision: ReviewChoice,
+        note: str,
+        outcome: str | None,
+    ) -> ReviewRecord:
+        """Approve, reject with an outcome, or decline: a spoken reject has no outcome picker."""
+        if decision == "approve":
+            return await self.approve(evaluation_id, reviewer, note)
+
+        if outcome is None:
+            return await self.decline(evaluation_id, reviewer, note)
+
+        return await self.reject(evaluation_id, reviewer, note, outcome)

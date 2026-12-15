@@ -1,18 +1,13 @@
-"""A blank ticket board for live meetings that don't borrow a stored case's team systems.
+"""A blank ticket board for live meetings: it starts empty and fills with the tickets
+approved during the meeting, so a later proposal can find them as duplicates."""
 
-The board starts empty. Tickets an approver files during the meeting land on it, so a later
-proposal sees them (a repeat proposal is a duplicate to link, not a second ticket). The roster
-is the participants declared at the laptop, with the role each picked, plus anyone else who has
-spoken (role not recorded).
-"""
-
-import re
 from collections.abc import Sequence
 from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, JsonValue, StringConstraints
 
+from kangaroo.ai.tools.evidence import words
 from kangaroo.db.records import ActionRecord, StoredCase
 from kangaroo.live.source import speaker_id
 from kangaroo.models.case import Case, CaseContent, Segment
@@ -32,43 +27,57 @@ class Participant(BaseModel):
     owns: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] = ""
 
 
-def blank_case(meeting_id: str) -> StoredCase:
+def live_fields(meeting_id: str) -> dict[str, object]:
+    """The case fields that describe a live meeting held today."""
     today = date.today()
-    content = CaseContent(
-        meeting_id=f"LIVE-{meeting_id}",
-        meeting_type="live",
-        meeting_date=today,
-        meeting_weekday=today.strftime("%A"),
-        meeting_timezone=None,
-        segments=[],
-        candidate_action="",
-        evidence={},
+
+    return {
+        "meeting_id": f"LIVE-{meeting_id}",
+        "meeting_type": "live",
+        "meeting_date": today,
+        "meeting_weekday": today.strftime("%A"),
+    }
+
+
+def blank_case(meeting_id: str) -> StoredCase:
+    content = CaseContent.model_validate(
+        {
+            **live_fields(meeting_id),
+            "meeting_timezone": None,
+            "segments": [],
+            "candidate_action": "",
+            "evidence": {},
+        }
     )
 
     return StoredCase(case=Case(id=BLANK_BOARD_ID, content=content), source="custom", golden=None)
 
 
-def filed_ticket(record: ActionRecord) -> dict[str, JsonValue]:
-    return {
-        "id": f"TCK-{record.id}",
-        "title": record.title,
-        "description": record.body,
-        "status": "open",
-        "filed_by_approval_of": record.authorized_by,
-    }
+class Ticket(BaseModel):
+    id: str
+    title: str
+    description: str
+    status: str = "open"
+    filed_by_approval_of: str
 
 
-def filed_tickets(records: Sequence[ActionRecord]) -> list[dict[str, JsonValue]]:
+def filed_ticket(record: ActionRecord) -> Ticket:
+    return Ticket(
+        id=f"TCK-{record.id}",
+        title=record.title,
+        description=record.body,
+        filed_by_approval_of=record.authorized_by,
+    )
+
+
+def filed_tickets(records: Sequence[ActionRecord]) -> list[Ticket]:
     return [filed_ticket(r) for r in records if r.operation == Operation.FILE_TICKET.value]
-
-
-def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2}
 
 
 def roster_of(
     participants: Sequence[Participant], heard: Sequence[Segment]
 ) -> dict[str, JsonValue]:
+    """The participants declared at the laptop, plus anyone else heard (role not recorded)."""
     roster: dict[str, JsonValue] = {
         speaker_id(p.name): {
             "name": p.name,
@@ -88,23 +97,19 @@ def roster_of(
 def board_evidence(
     participants: Sequence[Participant],
     heard: Sequence[Segment],
-    tickets: list[dict[str, JsonValue]],
+    tickets: list[Ticket],
     action: str,
 ) -> dict[str, JsonValue]:
     """Evidence for one detected action: who is in the meeting, and what's on the board."""
     roster = roster_of(participants, heard)
-    wanted = _words(action)
-    matches = [
-        str(t["id"])
-        for t in tickets
-        if len(wanted & _words(f"{t.get('title', '')} {t.get('description', '')}")) >= 2
-    ]
+    wanted = words(action)
+    matches = [t.id for t in tickets if len(wanted & words(f"{t.title} {t.description}")) >= 2]
     found = f": {', '.join(matches)}" if matches else ""
     count = "1 open ticket" if len(tickets) == 1 else f"{len(tickets)} open tickets"
 
     return {
         "roster": roster,
-        "tickets": list(tickets),
+        "tickets": [t.model_dump() for t in tickets],
         "duplicate_search": (
             f"Searched the team board ({count}) by keyword: {len(matches)} possible matches{found}."
         ),

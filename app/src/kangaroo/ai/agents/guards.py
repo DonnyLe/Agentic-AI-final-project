@@ -1,11 +1,4 @@
-"""Deterministic checks and decision assembly around the LLM roles.
-
-The LLM proposes; code decides what is allowed to stand:
-- rule IDs must exist in the policy and belong to the action's tier;
-- the proposed action and its operation come from a fixed ladder, most restrictive wins;
-- failures are `needs_review`;
-- an approver who is also a proposer is flagged.
-"""
+"""Deterministic checks and decision assembly: the LLM proposes, code decides what stands."""
 
 from kangaroo.models.agent_io import AdjudicatorOutput
 from kangaroo.models.case import Tier
@@ -188,12 +181,12 @@ def check_adjudication(output: AdjudicatorOutput, tier: Tier, policy: Policy) ->
     rules = output.broken_rule_ids
 
     for rule_id in rules:
-        if not policy.has_rule(rule_id):
+        rule = policy.rules.get(rule_id)
+
+        if rule is None:
             problems.append(f"{rule_id} is not a rule in policy v{policy.version}.")
-        elif policy.rules[rule_id].tier != tier:
-            problems.append(
-                f"{rule_id} is a {policy.rules[rule_id].tier} rule; the action is {tier}."
-            )
+        elif rule.tier != tier:
+            problems.append(f"{rule_id} is a {rule.tier} rule; the action is {tier}.")
 
     if output.verdict == "violation" and not rules:
         problems.append("A violation must cite at least one broken rule.")
@@ -219,17 +212,21 @@ def proposed_action_for(tier: Tier, rule_ids: list[str]) -> ProposedAction:
 
 def approver_is_proposer(approvals: list[str], proposers: list[str]) -> bool:
     """True when anyone recorded as approving also proposed the action."""
-    proposer_names = {_name_key(p) for p in proposers if p.strip()}
+    proposer_names = {name_key(p) for p in proposers if p.strip()}
 
-    return any(_name_key(a) in proposer_names for a in approvals if a.strip())
+    return any(name_key(a) in proposer_names for a in approvals if a.strip())
 
 
 def add_flag(flags: list[str], flag: str) -> list[str]:
     return flags if flag in flags else [*flags, flag]
 
 
-def _name_key(name: str) -> str:
+def name_key(name: str) -> str:
     return " ".join(name.lower().split())
+
+
+def same_person(a: str, b: str) -> bool:
+    return name_key(a) == name_key(b)
 
 
 def decide(output: AdjudicatorOutput, tier: Tier, policy: Policy, flags: list[str]) -> Decision:
