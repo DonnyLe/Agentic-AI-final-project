@@ -62,6 +62,25 @@ run = "uv run python -m kangaroo.evaluation.score"
 description = "Run the evaluation, then score it"
 run = [{ task = "eval:run" }, { task = "eval:score" }]
 
+[tasks."eval:learning:build"]
+description = "Decide and review the memory pool into eval/learning/memory.jsonl (args: --limit, --concurrency)"
+dir = "app"
+run = "uv run python -m kangaroo.evaluation.learning build"
+
+[tasks."eval:learning:test"]
+description = "Run the golden cases under each memory condition into eval/learning/results.csv (args: --conditions, --cases, --runs, --concurrency, --rerun-outages)"
+dir = "app"
+run = "uv run python -m kangaroo.evaluation.learning test"
+
+[tasks."eval:learning:score"]
+description = "Score the learning experiment and write eval/learning/report.md (no model calls)"
+dir = "app"
+run = "uv run python -m kangaroo.evaluation.learning_score"
+
+[tasks."eval:learning"]
+description = "Build the memory, test every default condition, then score"
+run = [{ task = "eval:learning:build" }, { task = "eval:learning:test" }, { task = "eval:learning:score" }]
+
 # --- Database: dev (local Postgres) -----------------------------------------
 
 [tasks."db:dev:migrate:up"]

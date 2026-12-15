@@ -111,6 +111,41 @@ from the corpus. It skips rows already saved, so an interrupted run resumes;
 `--rerun-outages` retries runs that failed because of rate limits or provider errors.
 The scoring script is the only code that reads the labels.
 
+### Learning from reviewer corrections
+
+A second experiment asks whether Kangaroo gets better as reviewers correct it, and
+whether its own unreviewed decisions help or hurt.
+
+1. **Build a memory** (`learning build`). Kangaroo decides the 73 pool cases (corpus
+   cases that are neither golden cases nor seed precedents) in a fixed shuffled order,
+   each one searching the memory built so far. A simulated reviewer approves a decision
+   that matches the case's seeded label and otherwise corrects it to that label, with the
+   case's generation note as the reason. The seeded labels match the final labels on all
+   39 golden cases. Each entry keeps the agent's decision and the reviewed one.
+2. **Test** (`learning test`). The golden cases run under memory conditions: `none` (no
+   past decisions), `seed` (the 10 seed precedents, Kangaroo's default), `reviewed:K`
+   (seed plus the first K reviewed pool decisions) and `agent:K` (the same K decisions,
+   unreviewed). K is a number or `all`. Golden cases never enter the memory.
+3. **Score** (`learning_score`). Accuracy for each condition with a learning-curve chart, a
+   paired sign test against `seed`, what precedent search retrieved, how often a run
+   copied a wrong nearest decision, and Kangaroo's own accuracy on the pool while the
+   memory grew.
+
+```bash
+cd app
+uv run python -m kangaroo.evaluation.learning build            # eval/learning/memory.jsonl
+uv run python -m kangaroo.evaluation.learning test \
+  --conditions none seed reviewed:25 reviewed:50 reviewed:all agent:all
+uv run python -m kangaroo.evaluation.learning_score            # eval/learning/report.md
+```
+
+Both commands resume: `build` skips cases already in the memory, and `test` skips saved
+rows (`--rerun-outages` retries outage failures). `build --limit N` adds at most N cases
+per call, which helps with daily free-model quotas. Each Kangaroo run makes several model
+calls, so one condition costs 39 runs per `--runs`. Rows saved under `reviewed:all` before
+the memory grew are kept, and `test` warns about them; delete them to rerun.
+`--dir` writes everything somewhere other than `eval/learning/`.
+
 ## Meeting room and voice approvals
 
 The **Meeting room** screen replays a recorded meeting line by line, or runs a live one. Kangaroo
@@ -163,6 +198,7 @@ mise run db:dev:migrate:up    # alembic upgrade head
 mise run db:dev:seed          # corpus, golden labels, seed precedents
 mise run dev                  # API on :8000 and UI on :5173
 mise run eval                 # run the evaluation, then score it
+mise run eval:learning        # build the memory, test the default conditions, score
 mise run check                # what CI runs: lint, format check, typecheck, tests
 mise run fix                  # lint autofixes + format
 ```
