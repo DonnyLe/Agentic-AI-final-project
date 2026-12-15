@@ -16,9 +16,13 @@ and later similar cases retrieve that decision.
 
 ## How a case flows
 
-1. **Intake** (LLM) classifies the candidate action's tier (T1-T4) and its proposers.
-2. **Precedent search** (code) embeds a short case description with Cloudflare Workers AI
-   and finds the most similar past decisions in Postgres (pgvector cosine distance).
+1. **Intake** (LLM) classifies the candidate action's tier (T1-T4), its proposers, and
+   the decisive facts of the meeting (objections, owners, approvals; no verdict).
+2. **Precedent search** (code) embeds a short case description, decisive facts included,
+   with Cloudflare Workers AI and finds the most similar past decisions in Postgres
+   (pgvector cosine distance). It searches only the requesting user's precedents and the
+   shared seed ones, and skips precedents for the case itself (and, in a meeting, for the
+   stored case the meeting replays).
 3. **Supervisor** (LLM) picks evidence tasks, adjudicates, or escalates. At most two
    evidence rounds.
 4. **Evidence agent** (LLM + 8 read-only tools) gathers findings with sources.
@@ -32,6 +36,12 @@ and later similar cases retrieve that decision.
 A proposer can't approve their own action. A reviewer who rejects picks the correct
 outcome (`none` or a tier and its rules) and gives a reason; the original action doesn't
 run, and the saved precedent is updated so later cases see the correction.
+
+Each user has their own precedent memory. API calls that start runs or meetings, and
+`GET /api/precedents`, read the user from the `X-User-Id` header (`default` when it's
+absent; the frontend sends the `kangaroo.userId` value from localStorage). The header is
+not authentication: it keeps users' past decisions apart, but anyone with the access
+token can name any user.
 
 ## Prerequisites
 
@@ -126,15 +136,13 @@ decide it, one prompt at a time. Whoever answers holds their name button during 
 doesn't transcribe then), so nobody has to say their name.
 
 Voice runs an ElevenLabs agent in the approver's browser. Set `ELEVENLABS_API_KEY` (read access
-to ElevenAgents is enough), `ELEVENLABS_AGENT_ID` and `ELEVENLABS_WEBHOOK_SECRET`; without all
-three the voice button is off and the card still works. The agent records a decision with its
-`record_decision` **client tool** (`decision`: approve or reject, `reason`), which runs in the
-meeting page: the page records it through the meeting decision endpoint under whoever held their
-name button (or the only eligible person), and tells the agent whether it was recorded. Nothing
-calls back into the server from ElevenLabs, so this works locally too. The agent needs the
-dynamic variables `approver_name`, `proposer`, `action` and `summary`, which
-`POST /api/voice/session` returns. The older `submit_decision` webhook
-(`/api/voice/decision`, secret in `X-Voice-Secret`) still works but is no longer attached.
+to ElevenAgents is enough) and `ELEVENLABS_AGENT_ID`; without both the voice button is off and
+the card still works. The agent records a decision with its `record_decision` **client tool**
+(`decision`: approve or reject, `reason`), which runs in the meeting page: the page records it
+through the meeting decision endpoint under whoever held their name button (or the only eligible
+person), and tells the agent whether it was recorded. Nothing calls back into the server from
+ElevenLabs, so this works locally too. The agent needs the dynamic variables `approver_name`,
+`proposer`, `action` and `summary`, which `POST /api/voice/session` returns.
 
 ## Tests and checks
 

@@ -15,7 +15,7 @@ import json
 import os
 import re
 import sys
-from collections import Counter
+from collections import Counter, namedtuple
 
 TIERS = {"T1", "T2", "T3", "T4"}
 SEEDED_TIERS = TIERS | {"none"}
@@ -30,10 +30,18 @@ HIDDEN = {"seeded_tier", "seeded_rules", "target_tier", "ambiguous",
           "ambiguity_type", "injection", "scenario_family", "generation_note",
           "generated_by", "reviewed_by", "review_status"}
 LABEL_RE = re.compile(r"^(none|T[1-4]( R\d\.\d)+)$")
+FILES = ["policy.md", "corpus.jsonl", "golden.csv", "README.md"]
 
-errors, warns = [], []
-err = errors.append
-warn = warns.append
+# Warnings in the "unreviewed" and "empty" categories are summarized as one count each.
+Problem = namedtuple("Problem", "level text category", defaults=[None])
+
+
+def error(text):
+    return Problem("ERROR", text)
+
+
+def warning(text, category=None):
+    return Problem("WARN", text, category)
 
 
 def normalize(label):
@@ -44,7 +52,7 @@ def normalize(label):
 
 def cohen_kappa(a, b):
     n = len(a)
-    observed = sum(x == y for x, y in zip(a, b)) / n
+    observed = sum(x == y for x, y in zip(a, b, strict=True)) / n
     ca, cb = Counter(a), Counter(b)
     expected = sum(ca[k] * cb[k] for k in ca) / (n * n)
     if expected == 1:
@@ -52,63 +60,77 @@ def cohen_kappa(a, b):
     return (observed - expected) / (1 - expected)
 
 
-def check(d):
-    path = lambda n: os.path.join(d, n)
-    for n in ["policy.md", "corpus.jsonl", "golden.csv", "README.md"]:
-        if not os.path.exists(path(n)):
-            err(f"missing file {n}")
-    if errors:
-        return
+def missing_files(d):
+    return [error(f"missing file {n}") for n in FILES if not os.path.exists(os.path.join(d, n))]
 
-    cases = []
-    with open(path("corpus.jsonl")) as f:
+
+def load_corpus(path):
+    cases, problems = [], []
+    with open(path) as f:
         for ln, line in enumerate(f, 1):
             if not line.strip():
                 continue
             try:
                 cases.append(json.loads(line))
             except json.JSONDecodeError as e:
-                err(f"corpus.jsonl line {ln}: invalid JSON ({e})")
-    n = len(cases)
-    by_id = {}
+                problems.append(error(f"corpus.jsonl line {ln}: invalid JSON ({e})"))
+    return cases, problems
+
+
+def check_case(c):
+    problems = []
+    cid = c.get("id", "?")
+    problems += [error(f"{cid}: missing field {k}") for k in REQUIRED if k not in c]
+    content = c.get("content")
+    if not isinstance(content, dict):
+        problems.append(error(f"{cid}: content is not an object"))
+        content = {}
+    problems += [error(f"{cid}: missing content.{k}") for k in CONTENT_REQUIRED if k not in content]
+    leak = HIDDEN & set(content)
+    if leak:
+        problems.append(error(f"{cid}: content contains hidden metadata {sorted(leak)}"))
+    return problems, content
+
+
+def check_case_labels(c, content):
+    problems = []
+    cid = c.get("id", "?")
+    if c.get("seeded_tier") not in SEEDED_TIERS:
+        problems.append(error(f"{cid}: bad seeded_tier {c.get('seeded_tier')}"))
+    if c.get("target_tier") not in TIERS:
+        problems.append(error(f"{cid}: bad target_tier {c.get('target_tier')}"))
+    bad = [r for r in c.get("seeded_rules", []) if r not in RULES]
+    if bad:
+        problems.append(error(f"{cid}: unknown rule IDs {bad}"))
+    if c.get("ambiguous") and not c.get("ambiguity_type"):
+        problems.append(warning(f"{cid}: ambiguous but no ambiguity_type"))
+    if not content.get("segments"):
+        problems.append(error(f"{cid}: no transcript segments"))
+    if not c.get("reviewed_by") or c.get("review_status") == "pending_human_review":
+        problems.append(warning(f"{cid}: not yet human-reviewed", "unreviewed"))
+    return problems
+
+
+def check_cases(cases):
+    problems, seen = [], set()
     seg_ids = Counter()
     for c in cases:
+        found, content = check_case(c)
+        problems += found
         cid = c.get("id", "?")
-        for k in REQUIRED:
-            if k not in c:
-                err(f"{cid}: missing field {k}")
-        content = c.get("content")
-        if not isinstance(content, dict):
-            err(f"{cid}: content is not an object")
-            content = {}
-        for k in CONTENT_REQUIRED:
-            if k not in content:
-                err(f"{cid}: missing content.{k}")
-        leak = HIDDEN & set(content)
-        if leak:
-            err(f"{cid}: content contains hidden metadata {sorted(leak)}")
-        if cid in by_id:
-            err(f"duplicate id {cid}")
-        by_id[cid] = c
-        if c.get("seeded_tier") not in SEEDED_TIERS:
-            err(f"{cid}: bad seeded_tier {c.get('seeded_tier')}")
-        if c.get("target_tier") not in TIERS:
-            err(f"{cid}: bad target_tier {c.get('target_tier')}")
-        bad = [r for r in c.get("seeded_rules", []) if r not in RULES]
-        if bad:
-            err(f"{cid}: unknown rule IDs {bad}")
-        if c.get("ambiguous") and not c.get("ambiguity_type"):
-            warn(f"{cid}: ambiguous but no ambiguity_type")
-        if not content.get("segments"):
-            err(f"{cid}: no transcript segments")
+        if cid in seen:
+            problems.append(error(f"duplicate id {cid}"))
+        seen.add(cid)
+        problems += check_case_labels(c, content)
         for s in content.get("segments", []):
             seg_ids[s.get("segment_id")] += 1
-        if not c.get("reviewed_by") or c.get("review_status") == "pending_human_review":
-            warn(f"{cid}: not yet human-reviewed")
-    for s, k in seg_ids.items():
-        if k > 1:
-            warn(f"segment_id {s} used {k} times")
+    problems += [warning(f"segment_id {s} used {k} times") for s, k in seg_ids.items() if k > 1]
+    return problems
 
+
+def check_counts(cases):
+    """Print the corpus summary and check the FP2 minimums."""
+    n = len(cases)
     tiers = Counter(c.get("seeded_tier") for c in cases)
     viol = sum(1 for c in cases if c.get("seeded_rules"))
     amb = {c.get("id") for c in cases if c.get("ambiguous")}
@@ -118,85 +140,126 @@ def check(d):
     print(f"violating: {viol} ({viol / max(n, 1):.1%})  clean: {n - viol}")
     print(f"ambiguous: {len(amb)}  injection: {len(inj)}")
     print(f"scenario families: {len({c.get('scenario_family') for c in cases})}")
+    problems = []
     if n < 100:
-        err(f"only {n} cases (<100)")
-    if not TIERS <= set(tiers):
-        err(f"tiers missing: {TIERS - set(tiers)}")
+        problems.append(error(f"only {n} cases (<100)"))
+    if not set(tiers) >= TIERS:
+        problems.append(error(f"tiers missing: {TIERS - set(tiers)}"))
     if viol / max(n, 1) < 0.15:
-        err("violations <15%")
+        problems.append(error("violations <15%"))
     if len(amb) < 5:
-        err("fewer than 5 ambiguous cases")
+        problems.append(error("fewer than 5 ambiguous cases"))
     if len(inj) < 2:
-        err("fewer than 2 injection cases")
+        problems.append(error("fewer than 2 injection cases"))
+    return problems
 
-    with open(path("golden.csv"), newline="") as f:
-        rows = list(csv.DictReader(f))
+
+def check_golden_ids(rows, cases):
+    problems = []
     cols = {"case_id", "labeler_a", "labeler_b", "final", "notes"}
     if rows and not cols <= set(rows[0]):
-        err(f"golden.csv columns {list(rows[0])} missing {cols - set(rows[0])}")
+        problems.append(error(f"golden.csv columns {list(rows[0])} missing {cols - set(rows[0])}"))
     gids = [r["case_id"] for r in rows]
     print(f"golden: {len(gids)}")
     if len(gids) < 30:
-        err(f"golden set has {len(gids)} cases (<30)")
+        problems.append(error(f"golden set has {len(gids)} cases (<30)"))
     if len(set(gids)) != len(gids):
-        err("duplicate IDs in golden.csv")
-    for g in gids:
-        if g not in by_id:
-            err(f"golden ID {g} not in corpus")
-    for g in sorted((amb | inj) - set(gids)):
-        err(f"ambiguous/injection case {g} missing from golden set")
-    pairs = []
+        problems.append(error("duplicate IDs in golden.csv"))
+    corpus_ids = {c.get("id", "?") for c in cases}
+    problems += [error(f"golden ID {g} not in corpus") for g in gids if g not in corpus_ids]
+    must_have = {c.get("id") for c in cases if c.get("ambiguous") or c.get("injection")}
+    problems += [error(f"ambiguous/injection case {g} missing from golden set")
+                 for g in sorted(must_have - set(gids))]
+    return problems
+
+
+def check_golden_labels(rows):
+    """Check each label cell and print labeler agreement."""
+    problems, pairs = [], []
     for r in rows:
         for col in ("labeler_a", "labeler_b", "final"):
             v = (r.get(col) or "").strip()
             if not v:
-                warn(f"golden {r['case_id']}: {col} empty")
+                problems.append(warning(f"golden {r['case_id']}: {col} empty", "empty"))
             elif not LABEL_RE.match(v):
-                err(f"golden {r['case_id']}: {col}={v!r} not 'none' or 'T<n> R<x.y>[ R<x.y>]'")
+                problems.append(error(
+                    f"golden {r['case_id']}: {col}={v!r} not 'none' or 'T<n> R<x.y>[ R<x.y>]'"))
         a, b = (r.get("labeler_a") or "").strip(), (r.get("labeler_b") or "").strip()
         if LABEL_RE.match(a) and LABEL_RE.match(b):
             a, b = normalize(a), normalize(b)
             pairs.append((a, b))
             if a != b and not (r.get("notes") or "").strip():
-                warn(f"golden {r['case_id']}: labelers disagree but notes empty")
+                problems.append(
+                    warning(f"golden {r['case_id']}: labelers disagree but notes empty", "empty"))
     if pairs:
-        la, lb = zip(*pairs)
+        la, lb = zip(*pairs, strict=True)
         agree = sum(x == y for x, y in pairs)
         print(f"labeler agreement: {agree}/{len(pairs)} ({agree / len(pairs):.1%})  "
               f"Cohen's kappa: {cohen_kappa(la, lb):.3f}")
+    return problems
 
-    pk = path("labeling_packet_for_labelers.jsonl")
-    if os.path.exists(pk):
-        with open(pk) as f:
-            for line in f:
-                if line.strip():
-                    p = json.loads(line)
-                    pid = p.get("id", "?")
-                    extra = set(p) - {"id", "content"}
-                    if extra:
-                        err(f"labeler packet {pid} has fields other than id/content: {sorted(extra)}")
-                    leak = HIDDEN & set(p.get("content") or {})
-                    if leak:
-                        err(f"labeler packet {pid} content leaks {sorted(leak)}")
 
-    with open(path("README.md")) as f:
+def check_golden(path, cases):
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    return check_golden_ids(rows, cases) + check_golden_labels(rows)
+
+
+def check_packet(path):
+    if not os.path.exists(path):
+        return []
+    problems = []
+    with open(path) as f:
+        for p in map(json.loads, filter(str.strip, f)):
+            pid = p.get("id", "?")
+            extra = set(p) - {"id", "content"}
+            if extra:
+                problems.append(error(
+                    f"labeler packet {pid} has fields other than id/content: {sorted(extra)}"))
+            leak = HIDDEN & set(p.get("content") or {})
+            if leak:
+                problems.append(error(f"labeler packet {pid} content leaks {sorted(leak)}"))
+    return problems
+
+
+def check_readme(path):
+    with open(path) as f:
         if "TEAM TO COMPLETE" in f.read():
-            warn("README.md still contains [TEAM TO COMPLETE] placeholders")
+            return [warning("README.md still contains [TEAM TO COMPLETE] placeholders")]
+    return []
 
 
-if __name__ == "__main__":
-    data_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    check(sys.argv[1] if len(sys.argv) > 1 else data_dir)
-    pending = sum("not yet human-reviewed" in w for w in warns)
-    empty = sum(" empty" in w for w in warns)
+def check(d):
+    problems = missing_files(d)
+    if problems:
+        return problems
+    cases, problems = load_corpus(os.path.join(d, "corpus.jsonl"))
+    problems += check_cases(cases)
+    problems += check_counts(cases)
+    problems += check_golden(os.path.join(d, "golden.csv"), cases)
+    problems += check_packet(os.path.join(d, "labeling_packet_for_labelers.jsonl"))
+    problems += check_readme(os.path.join(d, "README.md"))
+    return problems
+
+
+def report(problems):
+    errors = [p for p in problems if p.level == "ERROR"]
+    warns = [p for p in problems if p.level == "WARN"]
     for w in warns:
-        if "not yet human-reviewed" not in w and " empty" not in w:
-            print("WARN ", w)
+        if w.category is None:
+            print("WARN ", w.text)
+    pending = sum(w.category == "unreviewed" for w in warns)
+    empty = sum(w.category == "empty" for w in warns)
     if pending:
         print(f"WARN  {pending} cases not yet human-reviewed")
     if empty:
         print(f"WARN  {empty} empty golden label cells")
     for e in errors:
-        print("ERROR", e)
+        print("ERROR", e.text)
     print("RESULT:", "FAIL" if errors else "PASS (with warnings)" if warns else "PASS")
-    sys.exit(1 if errors else 0)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    data_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.exit(report(check(sys.argv[1] if len(sys.argv) > 1 else data_dir)))

@@ -60,13 +60,7 @@ def production_services(settings: Settings) -> Services:
     )
 
 
-def create_app(
-    services: Services | None = None,
-    settings: Settings | None = None,
-    frontend_dist: Path = FRONTEND_DIST,
-) -> FastAPI:
-    settings = settings or get_settings()
-
+def _lifespan(services: Services | None, settings: Settings):
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.services = services or production_services(settings)
@@ -84,13 +78,10 @@ def create_app(
         await app.state.services.runs.wait_all()
         await app.state.services.repo.close()
 
-    # docs_url=None replaces FastAPI's Swagger UI with Scalar at /docs.
-    app = FastAPI(
-        title="Kangaroo", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None
-    )
-    app.state.access_token = settings.kangaroo_access_token.get_secret_value()
-    app.state.voice = VoiceConfig.from_settings(settings)
+    return lifespan
 
+
+def _add_docs(app: FastAPI) -> None:
     @app.get("/docs", include_in_schema=False)
     async def docs() -> HTMLResponse:
         return get_scalar_api_reference(
@@ -100,6 +91,25 @@ def create_app(
             agent=AgentScalarConfig(disabled=True),
         )
 
+
+def create_app(
+    services: Services | None = None,
+    settings: Settings | None = None,
+    frontend_dist: Path = FRONTEND_DIST,
+) -> FastAPI:
+    settings = settings or get_settings()
+    # docs_url=None replaces FastAPI's Swagger UI with Scalar at /docs.
+    app = FastAPI(
+        title="Kangaroo",
+        version="0.1.0",
+        lifespan=_lifespan(services, settings),
+        docs_url=None,
+        redoc_url=None,
+    )
+    app.state.access_token = settings.kangaroo_access_token.get_secret_value()
+    app.state.voice = VoiceConfig.from_settings(settings)
+    _add_docs(app)
+
     @app.get("/api/health", tags=["health"])
     async def health() -> Health:
         return Health(ok=True)
@@ -108,9 +118,6 @@ def create_app(
 
     for module in (cases, runs, policy, voice, meetings):
         app.include_router(module.router, prefix="/api", dependencies=protected)
-
-    # ElevenLabs calls this one, and can't send the access token (it has its own secret).
-    app.include_router(voice.webhook, prefix="/api")
 
     _mount_frontend(app, frontend_dist)
 

@@ -1,10 +1,5 @@
 """Run Kangaroo and the baseline on every golden case and save one row per run.
 
-Usage (from app/, or `mise run eval:run -- ...`):
-  uv run python -m kangaroo.evaluation.run                   # both systems, 3 runs each
-  uv run python -m kangaroo.evaluation.run --systems baseline --cases K-002 K-012
-  uv run python -m kangaroo.evaluation.run --rerun-outages   # retry rate-limit/outage failures
-
 The script reads only the case IDs from golden.csv, and only `id` and `content` from
 corpus.jsonl. It calls the agents directly, not through the web app, and keeps the
 app database out of it: every run searches the same in-memory store loaded with
@@ -22,6 +17,7 @@ import logging
 import re
 import subprocess
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -32,7 +28,7 @@ from kangaroo.ai.agents.graph import RunOutcome, build_graph, stream_run
 from kangaroo.ai.embeddings import CloudflareEmbedder
 from kangaroo.ai.llm import OpenAICompatibleModels
 from kangaroo.ai.precedents import PrecedentIndex
-from kangaroo.config import REPO_DIR, Role, get_settings, setup_logging
+from kangaroo.config import REPO_DIR, Role, Settings, get_settings, setup_logging
 from kangaroo.data import golden_case_ids, load_cases, load_seed_precedents
 from kangaroo.db.memory import InMemoryRepository
 from kangaroo.evaluation.baseline import run_baseline
@@ -47,6 +43,7 @@ from kangaroo.evaluation.results import (
 from kangaroo.models.case import Case
 from kangaroo.models.decision import Verdict
 from kangaroo.policy import Policy, load_policy
+from kangaroo.seed import add_seed_precedents
 
 logger = logging.getLogger(__name__)
 
@@ -134,30 +131,105 @@ class Evaluator:
 async def seeded_store(embedder: CloudflareEmbedder) -> InMemoryRepository:
     """The starting past decisions every run sees. Nothing is added during the eval."""
     store = InMemoryRepository()
-    precedents = load_seed_precedents()
-    vectors = await embedder.embed([p.description for p in precedents])
-
-    for precedent, vector in zip(precedents, vectors, strict=True):
-        await store.add_precedent(precedent, vector)
+    await add_seed_precedents(store, embedder)
 
     return store
 
 
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=REPO_DIR, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
 def _commit() -> str:
     """Short HEAD SHA, marked when the working tree has uncommitted changes."""
-
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=REPO_DIR, capture_output=True, text=True, check=True
-        ).stdout.strip()
-
     try:
-        sha = git("rev-parse", "--short", "HEAD")
-        dirty = bool(git("status", "--porcelain"))
+        sha = _git("rev-parse", "--short", "HEAD")
+        dirty = bool(_git("status", "--porcelain"))
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
 
     return f"{sha} (with uncommitted changes)" if dirty else sha
+
+
+def _pending_runs(
+    case_ids: list[str], args: argparse.Namespace, done: dict[tuple[str, str, int], ResultRow]
+) -> list[tuple[str, System, int]]:
+    def wanted(key: tuple[str, str, int]) -> bool:
+        row = done.get(key)
+
+        if row is None:
+            return True
+
+        return args.rerun_outages and bool(row.error) and bool(OUTAGE_RE.search(row.error))
+
+    return [
+        (case_id, system, run)
+        for case_id in case_ids
+        for system in args.systems
+        for run in range(1, args.runs + 1)
+        if wanted((case_id, system, run))
+    ]
+
+
+@dataclass
+class _Progress:
+    """Saved rows, rewritten to `out` after every run."""
+
+    done: dict[tuple[str, str, int], ResultRow]
+    out: Path
+    total: int
+    finished: int = 0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def save(self, row: ResultRow) -> None:
+        async with self.lock:
+            self.done[row.key] = row
+            write_results(list(self.done.values()), self.out)
+            self.finished += 1
+            logger.info(
+                "[%d/%d] %s %s run %d: %s (%ss, %d tokens)%s",
+                self.finished,
+                self.total,
+                row.case_id,
+                row.system,
+                row.run,
+                row.label,
+                row.seconds,
+                row.tokens,
+                f" error: {row.error[:120]}" if row.error else "",
+            )
+
+
+async def _run_one(
+    evaluator: Evaluator,
+    case: Case,
+    system: System,
+    run: int,
+    slots: asyncio.Semaphore,
+    progress: _Progress,
+) -> None:
+    async with slots:
+        row = await evaluator.run(case, system, run)
+
+    await progress.save(row)
+
+
+def _write_meta(
+    settings: Settings, models: OpenAICompatibleModels, policy: Policy, cases: int, runs: int
+) -> None:
+    meta = {
+        "date": date.today().isoformat(),
+        "commit": _commit(),
+        "models": models.model_names(),
+        "embedding_model": settings.kangaroo_embedding_model,
+        "policy_version": policy.version,
+        "cases": cases,
+        "runs_per_case": runs,
+        "seed_precedents": len(load_seed_precedents()),
+    }
+    META_PATH.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
 
 async def main(args: argparse.Namespace) -> None:
@@ -179,70 +251,15 @@ async def main(args: argparse.Namespace) -> None:
     cases = {case.id: case for case in load_cases()}
     case_ids = args.cases or golden_case_ids()
     done = {row.key: row for row in read_results(args.out)}
-
-    def wanted(key: tuple[str, str, int]) -> bool:
-        row = done.get(key)
-
-        if row is None:
-            return True
-
-        return args.rerun_outages and bool(row.error) and bool(OUTAGE_RE.search(row.error))
-
-    todo = [
-        (case_id, system, run)
-        for case_id in case_ids
-        for system in args.systems
-        for run in range(1, args.runs + 1)
-        if wanted((case_id, system, run))
-    ]
+    todo = _pending_runs(case_ids, args, done)
     logger.info("%d run(s) to do, %d already saved", len(todo), len(done))
 
     slots = asyncio.Semaphore(args.concurrency)
-    lock = asyncio.Lock()
-    finished = 0
-
-    async def one(case_id: str, system: System, run: int) -> None:
-        nonlocal finished
-
-        async with slots:
-            row = await evaluator.run(cases[case_id], system, run)
-
-        async with lock:
-            done[row.key] = row
-            write_results(list(done.values()), args.out)
-            finished += 1
-            logger.info(
-                "[%d/%d] %s %s run %d: %s (%ss, %d tokens)%s",
-                finished,
-                len(todo),
-                case_id,
-                system,
-                run,
-                row.label,
-                row.seconds,
-                row.tokens,
-                f" error: {row.error[:120]}" if row.error else "",
-            )
-
-    await asyncio.gather(*(one(*item) for item in todo))
-
-    META_PATH.write_text(
-        json.dumps(
-            {
-                "date": date.today().isoformat(),
-                "commit": _commit(),
-                "models": models.model_names(),
-                "embedding_model": settings.kangaroo_embedding_model,
-                "policy_version": policy.version,
-                "cases": len(case_ids),
-                "runs_per_case": args.runs,
-                "seed_precedents": len(load_seed_precedents()),
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    progress = _Progress(done, args.out, len(todo))
+    await asyncio.gather(
+        *(_run_one(evaluator, cases[c], s, r, slots, progress) for c, s, r in todo)
     )
+    _write_meta(settings, models, policy, len(case_ids), args.runs)
 
 
 def cli() -> None:

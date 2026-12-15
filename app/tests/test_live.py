@@ -6,12 +6,20 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fakes import ScriptedChatModel, ScriptedModels, structured
-from test_api import CASES, make_services, open_client, script, settings
+from fakes import (
+    CASES,
+    ScriptedChatModel,
+    ScriptedModels,
+    make_services,
+    open_client,
+    script,
+    settings,
+    structured,
+)
 
 from kangaroo.app import create_app
 from kangaroo.config import Role
-from kangaroo.live.board import Participant, board_evidence, roster_of
+from kangaroo.live.board import Participant, Ticket, board_evidence, roster_of
 from kangaroo.live.detector import DetectedAction, DetectorOutput, detect_actions
 from kangaroo.live.source import ReplaySource
 from kangaroo.models.case import Segment
@@ -217,14 +225,14 @@ async def test_a_failed_second_start_keeps_the_first_prompt(
     real_start = services.runs.start
     calls = 0
 
-    async def flaky_start(case_id: str, queue: bool = False):
+    async def flaky_start(case_id: str, queue: bool = False, **kwargs):
         nonlocal calls
         calls += 1
 
         if calls == 2:
             raise RuntimeError("queue is down")
 
-        return await real_start(case_id, queue=queue)
+        return await real_start(case_id, queue=queue, **kwargs)
 
     monkeypatch.setattr(services.runs, "start", flaky_start)
     app = create_app(services, settings(), frontend_dist=tmp_path)
@@ -428,7 +436,19 @@ async def wait_for_event(client: httpx.AsyncClient, meeting_id: str, kind: str) 
     raise AssertionError(f"no {kind} event")
 
 
-async def test_a_blank_board_fills_with_the_tickets_the_meeting_files(tmp_path: Path) -> None:
+PEOPLE = [
+    {"name": "Maya Chen", "role": "engineer"},
+    {"name": "Tom Reyes", "role": "product manager"},
+]
+LINES = [
+    ("Maya Chen", "The invoice PDF job is stuck in running."),
+    ("Maya Chen", "The invoice PDF job is stuck in running."),
+    ("Tom Reyes", "Let's file a ticket for it."),
+]
+
+
+@pytest.fixture
+async def board_client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
     again = "File another defect ticket for the invoice PDF job stuck in running"
     models = script("T2", ["R2.3"], proposer="Maya Chen", runs=2)
     with_detector(
@@ -439,59 +459,68 @@ async def test_a_blank_board_fills_with_the_tickets_the_meeting_files(tmp_path: 
     app = create_app(await make_services(models), settings(), frontend_dist=tmp_path)
 
     async for client in open_client(app):
-        people = [
-            {"name": "Maya Chen", "role": "engineer"},
-            {"name": "Tom Reyes", "role": "product manager"},
-        ]
-        started = await client.post("/api/meetings/live", json={"participants": people[:1]})
-        meeting_id = started.json()["meeting_id"]
+        yield client
 
-        assert started.status_code == 201
-        assert (await client.get(f"/api/meetings/{meeting_id}/board")).json() == []
 
-        # Tom joins after the start.
-        joined = await client.put(f"/api/meetings/{meeting_id}/participants", json=people)
+async def first_proposal(client: httpx.AsyncClient) -> tuple[str, dict]:
+    """Start a blank-board meeting that Tom joins late, talk, and wait for the first prompt."""
+    started = await client.post("/api/meetings/live", json={"participants": PEOPLE[:1]})
+    meeting_id = started.json()["meeting_id"]
 
-        assert joined.status_code == 200
+    assert started.status_code == 201
+    assert (await client.get(f"/api/meetings/{meeting_id}/board")).json() == []
 
-        lines = [("Maya Chen", "The invoice PDF job is stuck in running.")] * 2
-        lines.append(("Tom Reyes", "Let's file a ticket for it."))
+    joined = await client.put(f"/api/meetings/{meeting_id}/participants", json=PEOPLE)
 
-        for speaker, text in lines:
-            await push(client, meeting_id, speaker, text)
+    assert joined.status_code == 200
 
-        prompt = (await wait_for_event(client, meeting_id, "prompt"))[0]["data"]
-        first = (await client.get(f"/api/cases/{prompt['case_id']}")).json()["case"]["content"]
+    for speaker, text in LINES:
+        await push(client, meeting_id, speaker, text)
 
-        assert first["evidence"]["tickets"] == []
-        assert {p["name"]: p["role"] for p in first["evidence"]["roster"].values()} == {
-            "Maya Chen": "engineer",
-            "Tom Reyes": "product manager",
-        }
-        assert "(0 open tickets)" in first["evidence"]["duplicate_search"]
+    return meeting_id, (await wait_for_event(client, meeting_id, "prompt"))[0]["data"]
 
-        approved = await client.post(
-            f"/api/evaluations/{prompt['evaluation_id']}/reviewer-decision",
-            json={"decision": "approve", "reviewer": "Priya Nair"},
-        )
-        board = (await client.get(f"/api/meetings/{meeting_id}/board")).json()
 
-        assert approved.status_code == 201
-        assert len(board) == 1
-        assert board[0]["id"].startswith("TCK-")
-        assert board[0]["status"] == "open"
+async def test_a_blank_board_case_has_no_tickets_and_everyone_present(
+    board_client: httpx.AsyncClient,
+) -> None:
+    _, prompt = await first_proposal(board_client)
+    case = (await board_client.get(f"/api/cases/{prompt['case_id']}")).json()["case"]
+    evidence = case["content"]["evidence"]
 
-        for speaker, text in lines:
-            await push(client, meeting_id, speaker, text)
+    assert evidence["tickets"] == []
+    assert {p["name"]: p["role"] for p in evidence["roster"].values()} == {
+        "Maya Chen": "engineer",
+        "Tom Reyes": "product manager",
+    }
+    assert "(0 open tickets)" in evidence["duplicate_search"]
 
-        await client.post(f"/api/meetings/{meeting_id}/end")
-        meeting = await wait_for_meeting(client, meeting_id)
-        detected = [e["data"] for e in meeting["events"] if e["kind"] == "detected"]
-        second = (await client.get(f"/api/cases/{detected[1]['case_id']}")).json()["case"]
 
-        # The second proposal sees the ticket the first one filed, as a possible duplicate.
-        assert second["content"]["evidence"]["tickets"] == board
-        assert "(1 open ticket)" in second["content"]["evidence"]["duplicate_search"]
+async def test_an_approved_ticket_goes_on_the_board_and_into_later_evidence(
+    board_client: httpx.AsyncClient,
+) -> None:
+    meeting_id, prompt = await first_proposal(board_client)
+    approved = await board_client.post(
+        f"/api/evaluations/{prompt['evaluation_id']}/reviewer-decision",
+        json={"decision": "approve", "reviewer": "Priya Nair"},
+    )
+    board = (await board_client.get(f"/api/meetings/{meeting_id}/board")).json()
+
+    assert approved.status_code == 201
+    assert len(board) == 1
+    assert board[0]["id"].startswith("TCK-")
+    assert board[0]["status"] == "open"
+
+    for speaker, text in LINES:
+        await push(board_client, meeting_id, speaker, text)
+
+    await board_client.post(f"/api/meetings/{meeting_id}/end")
+    meeting = await wait_for_meeting(board_client, meeting_id)
+    detected = [e["data"] for e in meeting["events"] if e["kind"] == "detected"]
+    second = (await board_client.get(f"/api/cases/{detected[1]['case_id']}")).json()["case"]
+
+    # The second proposal sees the ticket the first one filed, as a possible duplicate.
+    assert second["content"]["evidence"]["tickets"] == board
+    assert "(1 open ticket)" in second["content"]["evidence"]["duplicate_search"]
 
 
 async def test_an_unknown_meeting_has_no_board(live_client: httpx.AsyncClient) -> None:
@@ -499,7 +528,9 @@ async def test_an_unknown_meeting_has_no_board(live_client: httpx.AsyncClient) -
 
 
 def test_board_search_names_tickets_that_share_words_with_the_action() -> None:
-    ticket = {"id": "TCK-4", "title": "Invoice PDF job stuck", "description": "", "status": "open"}
+    ticket = Ticket(
+        id="TCK-4", title="Invoice PDF job stuck", description="", filed_by_approval_of="Dev Patel"
+    )
     heard = [Segment(segment_id="s1", speaker_id="maya-chen", speaker="Maya Chen", text="hi")]
 
     evidence = board_evidence([], heard, [ticket], "File a ticket: invoice PDF job hangs")

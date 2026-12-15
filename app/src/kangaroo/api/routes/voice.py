@@ -1,32 +1,21 @@
-"""Voice approval routes: start a spoken session, and receive the agent's decision."""
+"""Voice approval route: start a spoken session for a run waiting for a reviewer."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from kangaroo.api.schemas import (
-    VoiceDecision,
-    VoiceDecisionResult,
-    VoiceSession,
-    VoiceSessionRequest,
-)
+from kangaroo.api.schemas import VoiceSession, VoiceSessionRequest
 from kangaroo.api.services import ServicesDep
-from kangaroo.live.approvers import load_approvers, spoken_names
-from kangaroo.review import ReviewError, same_person
+from kangaroo.live.approvers import Approvers, load_approvers, spoken_names
 from kangaroo.voice import (
     VoiceConfig,
-    VoiceTokenError,
     VoiceUnavailableError,
     can_use_voice,
     signed_url,
     spoken_variables,
 )
 
-# Behind the access token: the approver's browser calls this.
 router = APIRouter(prefix="/voice", tags=["voice"])
-
-# Public: ElevenLabs calls this and can't send the access token. It has its own secret.
-webhook = APIRouter(prefix="/voice", tags=["voice"])
 
 
 def voice_config(request: Request) -> VoiceConfig:
@@ -38,9 +27,17 @@ def voice_config(request: Request) -> VoiceConfig:
     return config
 
 
-DONE = {"approve": "Approved.", "reject": "Rejected."}
-
 VoiceDep = Annotated[VoiceConfig, Depends(voice_config)]
+
+
+def _refusal(approvers: Approvers, candidates: list[str]) -> str:
+    named = [c for c in candidates if c.strip()]
+    proposer = next((c for c in named if approvers.proposed(c)), None)
+
+    if len(named) == 1 and proposer:
+        return f"{proposer} proposed this action and can't approve it."
+
+    return f"No one here can approve this. It needs {approvers.rule}."
 
 
 @router.post("/session")
@@ -57,26 +54,14 @@ async def start_session(
             status.HTTP_409_CONFLICT, "This run isn't waiting for a spoken approval."
         )
 
-    candidates = body.approvers or [body.approver]
     approvers = await load_approvers(svc.repo, evaluation)
-    allowed = approvers.among(candidates)
+    allowed = approvers.among(body.approvers)
 
     if not allowed:
-        named = [c for c in candidates if c.strip()]
-        proposer = next(
-            (c for c in named if any(same_person(c, p) for p in evaluation.proposers)), None
-        )
-
-        if len(named) == 1 and proposer:
-            detail = f"{proposer} proposed this action and can't approve it."
-        else:
-            detail = f"No one here can approve this. It needs {approvers.rule}."
-
-        raise HTTPException(status.HTTP_409_CONFLICT, detail)
+        raise HTTPException(status.HTTP_409_CONFLICT, _refusal(approvers, body.approvers))
 
     stored = await svc.repo.get_case(evaluation.case_id)
     candidate = stored.case.content.candidate_action if stored else ""
-    token = config.tokens.mint(evaluation.id, allowed, config.token_seconds)
 
     try:
         url = await signed_url(config)
@@ -85,43 +70,5 @@ async def start_session(
 
     return VoiceSession(
         signed_url=url,
-        dynamic_variables=spoken_variables(evaluation, candidate, spoken_names(allowed), token),
+        dynamic_variables=spoken_variables(evaluation, candidate, spoken_names(allowed)),
     )
-
-
-@webhook.post("/decision")
-async def submit_decision(
-    body: VoiceDecision,
-    svc: ServicesDep,
-    config: VoiceDep,
-    x_voice_secret: Annotated[str | None, Header()] = None,
-) -> VoiceDecisionResult:
-    if not config.webhook_secret_matches(x_voice_secret):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing or wrong voice secret.")
-
-    try:
-        evaluation_id, allowed = config.tokens.verify(body.session_token)
-    except VoiceTokenError as error:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(error)) from error
-
-    if len(allowed) == 1:
-        approver = allowed[0]
-    else:
-        # Several could decide; the agent asked who is, and only they count.
-        approver = next((a for a in allowed if same_person(a, body.approver)), "")
-
-        if not approver:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"Ask which of {spoken_names(allowed)} is deciding, and pass their name.",
-            )
-
-    try:
-        if body.decision == "approve":
-            await svc.reviews.approve(evaluation_id, approver, note="Approved by voice.")
-        else:
-            await svc.reviews.decline(evaluation_id, approver, body.reason)
-    except ReviewError as error:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
-
-    return VoiceDecisionResult(recorded=True, decision=body.decision, message=DONE[body.decision])

@@ -1,9 +1,10 @@
 import json
 
 import pytest
-from corpus import load_cases
 
-from kangaroo.ai.tools.evidence import EvidenceView, build_evidence_tools, find_injection
+from kangaroo.ai.tools.evidence import EvidenceView, build_evidence_tools
+from kangaroo.ai.tools.injection import find_injection
+from kangaroo.data import load_cases
 from kangaroo.models.case import Case
 
 CASES = {case.id: case for case in load_cases()}

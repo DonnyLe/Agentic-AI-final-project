@@ -62,12 +62,9 @@ class Settings(BaseSettings):
 
     kangaroo_access_token: SecretStr = SecretStr("")
 
-    # Voice approvals (kangaroo.voice). All three must be set, or voice stays off.
+    # Voice approvals (kangaroo.voice). Both must be set, or voice stays off.
     elevenlabs_api_key: SecretStr = SecretStr("")
     elevenlabs_agent_id: str = ""
-    # The webhook tool sends this in X-Voice-Secret; it also signs session tokens.
-    elevenlabs_webhook_secret: SecretStr = SecretStr("")
-    kangaroo_voice_token_seconds: int = 900
     kangaroo_max_concurrent_runs: int = 2
     kangaroo_log_level: str = "INFO"
 

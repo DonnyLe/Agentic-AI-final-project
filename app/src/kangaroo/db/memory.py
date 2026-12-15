@@ -1,10 +1,10 @@
-"""In-memory repository: a fake for tests, and the eval's isolated precedent store.
-
-Same interface as PostgresRepository.
-"""
+"""In-memory repository with PostgresRepository's interface: a fake for tests, and the eval's
+isolated precedent store."""
 
 import math
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from kangaroo.db.records import (
@@ -16,12 +16,25 @@ from kangaroo.db.records import (
     ReviewRecord,
     StoredCase,
     TraceRecord,
+    decision_fields,
 )
 from kangaroo.models.case import Case
 from kangaroo.models.decision import Decision, ReviewStatus
 from kangaroo.models.golden import GoldenLabel
-from kangaroo.models.precedent import Precedent, PrecedentSource
+from kangaroo.models.precedent import DEFAULT_USER, Precedent, PrecedentSource
 from kangaroo.models.trace import TraceEvent
+
+
+@dataclass
+class StoredPrecedent:
+    precedent: Precedent
+    embedding: list[float]
+    evaluation_id: uuid.UUID | None
+    # None for shared (seed) precedents.
+    user_id: str | None
+
+    def visible_to(self, user_id: str) -> bool:
+        return self.user_id in (user_id, None)
 
 
 class InMemoryRepository:
@@ -31,8 +44,7 @@ class InMemoryRepository:
         self.evaluations: dict[uuid.UUID, EvaluationRecord] = {}
         self.trace: dict[uuid.UUID, list[TraceRecord]] = {}
         self.reviews: list[ReviewRecord] = []
-        # (precedent, embedding, evaluation_id)
-        self.precedents: list[tuple[Precedent, list[float], uuid.UUID | None]] = []
+        self.precedents: list[StoredPrecedent] = []
         self.actions: list[ActionRecord] = []
 
     async def upsert_cases(self, cases: list[Case], source: CaseSource) -> None:
@@ -78,30 +90,19 @@ class InMemoryRepository:
         models: dict[str, str],
         policy_version: str,
         golden_label: str | None,
+        user_id: str = DEFAULT_USER,
     ) -> None:
         self.evaluations[evaluation_id] = EvaluationRecord(
             id=evaluation_id,
             case_id=case_id,
+            user_id=user_id,
             status="running",
-            verdict=None,
-            tier=None,
-            label=None,
-            rule_ids=[],
             rationale="",
-            proposed_action=None,
-            cited_segment_ids=[],
-            evidence_refs=[],
-            flags=[],
             models=dict(models),
             policy_version=policy_version,
             golden_label=golden_label,
-            golden_match=None,
-            error=None,
             review_status="not_required",
-            proposers=[],
-            precedents=[],
             created_at=datetime.now(UTC),
-            finished_at=None,
         )
 
     async def complete_evaluation(
@@ -112,22 +113,11 @@ class InMemoryRepository:
         proposers: list[str],
         precedents: list[Precedent],
     ) -> None:
-        self.evaluations[evaluation_id] = self.evaluations[evaluation_id].model_copy(
-            update={
-                "status": "completed",
-                "verdict": decision.verdict.value,
-                "tier": decision.tier,
-                "label": decision.label,
-                "rule_ids": decision.rule_ids,
-                "rationale": decision.rationale,
-                "proposed_action": decision.proposed_action,
-                "cited_segment_ids": decision.cited_segment_ids,
-                "evidence_refs": decision.evidence_refs,
-                "flags": decision.flags,
-                "golden_match": golden_match,
-                "review_status": decision.review_status,
-                "proposers": proposers,
-                "precedents": precedents,
+        fields = decision_fields(decision, golden_match, proposers, precedents)
+        self.evaluations[evaluation_id] = EvaluationRecord.model_validate(
+            {
+                **self.evaluations[evaluation_id].model_dump(),
+                **fields,
                 "finished_at": datetime.now(UTC),
             }
         )
@@ -199,13 +189,22 @@ class InMemoryRepository:
         precedent: Precedent,
         embedding: list[float],
         evaluation_id: uuid.UUID | None = None,
+        user_id: str | None = None,
     ) -> None:
-        self.precedents.append((precedent, embedding, evaluation_id))
+        self.precedents.append(StoredPrecedent(precedent, embedding, evaluation_id, user_id))
 
-    async def search_precedents(self, embedding: list[float], limit: int) -> list[Precedent]:
+    async def search_precedents(
+        self,
+        embedding: list[float],
+        limit: int,
+        *,
+        user_id: str,
+        exclude_case_ids: Sequence[str] = (),
+    ) -> list[Precedent]:
         scored = [
-            p.model_copy(update={"similarity": _cosine(embedding, vector)})
-            for p, vector, _ in self.precedents
+            s.precedent.model_copy(update={"similarity": _cosine(embedding, s.embedding)})
+            for s in self.precedents
+            if s.visible_to(user_id) and s.precedent.case_id not in exclude_case_ids
         ]
 
         return sorted(scored, key=lambda p: p.similarity or 0.0, reverse=True)[:limit]
@@ -219,16 +218,22 @@ class InMemoryRepository:
         reason: str,
     ) -> None:
         update = {"source": source, "outcome": outcome, "rule_ids": rule_ids, "reason": reason}
-        self.precedents = [
-            (p.model_copy(update=update) if eid == evaluation_id else p, vector, eid)
-            for p, vector, eid in self.precedents
-        ]
+
+        for stored in self.precedents:
+            if stored.evaluation_id == evaluation_id:
+                stored.precedent = stored.precedent.model_copy(update=update)
 
     async def delete_seed_precedents(self) -> None:
-        self.precedents = [entry for entry in self.precedents if entry[0].source != "seed"]
+        self.precedents = [s for s in self.precedents if s.precedent.source != "seed"]
 
-    async def list_precedents(self, limit: int = 200) -> list[Precedent]:
-        return [p for p, _, _ in reversed(self.precedents)][:limit]
+    async def list_precedents(
+        self, limit: int = 200, user_id: str | None = None
+    ) -> list[Precedent]:
+        return [
+            s.precedent
+            for s in reversed(self.precedents)
+            if user_id is None or s.visible_to(user_id)
+        ][:limit]
 
     async def add_action(
         self,
