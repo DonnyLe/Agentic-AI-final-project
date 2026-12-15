@@ -39,7 +39,8 @@ def main(corpus, golden, out):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Build the labelers' blind packet of golden-set cases.")
+    parser = argparse.ArgumentParser(
+        description="Build the labelers' blind packet of golden-set cases.")
     parser.add_argument("corpus", nargs="?", default=os.path.join(DATA, "corpus.jsonl"))
     parser.add_argument("golden", nargs="?", default=os.path.join(DATA, "golden.csv"))
     parser.add_argument(

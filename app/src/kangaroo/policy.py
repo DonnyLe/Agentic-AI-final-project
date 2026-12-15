@@ -40,11 +40,8 @@ class Policy(BaseModel):
     tiers: dict[str, TierInfo]
     text: str
 
-    def rules_for(self, tiers: set[str]) -> list[Rule]:
-        return [rule for rule in self.rules.values() if rule.tier in tiers]
-
-    def has_rule(self, rule_id: str) -> bool:
-        return rule_id in self.rules
+    def rules_for(self, tier: str) -> list[Rule]:
+        return [rule for rule in self.rules.values() if rule.tier == tier]
 
 
 def parse_policy(markdown: str) -> Policy:

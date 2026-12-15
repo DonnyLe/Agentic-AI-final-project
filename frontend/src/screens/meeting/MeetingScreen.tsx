@@ -1,0 +1,121 @@
+import { useState } from "react";
+
+import { api } from "@/api/client.ts";
+import { useApi, useMeetingStream } from "@/api/hooks.ts";
+import type { CaseSummary, Participant, Rule } from "@/api/types.ts";
+import { TopBar } from "@/components/TopBar.tsx";
+import { KangarooFeed } from "@/screens/meeting/components/KangarooFeed.tsx";
+import { LiveBar } from "@/screens/meeting/components/LiveBar.tsx";
+import { LiveTranscript } from "@/screens/meeting/components/LiveTranscript.tsx";
+import { Setup } from "@/screens/meeting/components/Setup.tsx";
+import { itemsOf, segmentsOf } from "@/screens/meeting/items.ts";
+import { readAutoAsk, readPeople, writeAutoAsk, writePeople } from "@/screens/meeting/people.ts";
+import { type Meeting, RoomContext } from "@/screens/meeting/room.ts";
+import { useAnswerer } from "@/screens/meeting/useAnswerer.ts";
+import { useAutoAsk } from "@/screens/meeting/useAutoAsk.ts";
+
+interface MeetingScreenProps {
+  cases: CaseSummary[];
+  rules: Rule[];
+  onDecided: () => void;
+}
+
+export function MeetingScreen({ cases, rules, onDecided }: MeetingScreenProps) {
+  const [meeting, setMeeting] = useState<Meeting | null>(null);
+  const [inCall, setInCall] = useState(false);
+  const [people, setPeople] = useState(readPeople);
+  const [autoAsk, setAutoAsk] = useState(readAutoAsk);
+  const { answering, onAnswer, lastAnswerer } = useAnswerer(inCall);
+  const stream = useMeetingStream(meeting?.id ?? null);
+  const items = itemsOf(stream.events);
+  const auto = useAutoAsk(items, meeting?.live === true && autoAsk, inCall);
+
+  const board = useApi(
+    `board:${meeting?.id}`,
+    meeting?.blank ? () => api.meetings.board(meeting.id) : null,
+  );
+
+  const decided = () => {
+    board.reload();
+    onDecided();
+  };
+
+  const savePeople = (next: Participant[]) => {
+    setPeople(next);
+    writePeople(next);
+  };
+
+  const leave = () => {
+    if (meeting?.live && !stream.ended) {
+      // A live meeting waits for its last line; leaving ends it so the server stops too.
+      api.meetings.end(meeting.id).catch(() => undefined);
+    }
+
+    setMeeting(null);
+  };
+
+  return (
+    <RoomContext.Provider
+      value={{
+        meetingId: meeting?.id ?? "",
+        people: people.map((person) => person.name),
+        autoTarget: auto.autoTarget,
+        autoDone: auto.autoDone,
+        answerer: () => lastAnswerer.current,
+        setInCall,
+      }}
+    >
+      <TopBar crumbs={["Meeting room"]}>
+        {meeting && (
+          <button
+            type="button"
+            onClick={leave}
+            className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink-2 hover:border-ink-3"
+          >
+            {stream.ended ? "New meeting" : "Leave"}
+          </button>
+        )}
+      </TopBar>
+      {meeting === null ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Setup cases={cases} onStart={setMeeting} />
+        </div>
+      ) : (
+        <>
+          {meeting.live && (
+            <LiveBar
+              meetingId={meeting.id}
+              ended={stream.ended}
+              paused={inCall}
+              people={people}
+              onPeople={savePeople}
+              onBusy={auto.onBusy}
+              autoAsk={autoAsk}
+              answering={answering}
+              onAnswer={onAnswer}
+              onAutoAsk={(on) => {
+                setAutoAsk(on);
+                writeAutoAsk(on);
+              }}
+            />
+          )}
+          <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line">
+            <section className="min-h-0 overflow-y-auto p-6">
+              <h2 className="mb-3 text-xs font-medium text-ink-3">
+                Transcript{stream.ended ? " (ended)" : ""}
+              </h2>
+              <LiveTranscript segments={segmentsOf(stream.events)} />
+            </section>
+            <KangarooFeed
+              events={stream.events}
+              items={items}
+              tickets={meeting.blank ? (board.data ?? []) : null}
+              rules={rules}
+              onDecided={decided}
+            />
+          </div>
+        </>
+      )}
+    </RoomContext.Provider>
+  );
+}

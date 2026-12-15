@@ -30,6 +30,7 @@ class Role(StrEnum):
     EVIDENCE = "evidence"
     ADJUDICATOR = "adjudicator"
     ACTION = "action"
+    DETECTOR = "detector"
 
 
 class Settings(BaseSettings):
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
     kangaroo_model_evidence: str = ""
     kangaroo_model_adjudicator: str = ""
     kangaroo_model_action: str = ""
+    kangaroo_model_detector: str = ""
 
     # Shared across roles; OpenRouter's free tier allows about 20 requests a minute.
     llm_requests_per_minute: float = 16
@@ -59,6 +61,10 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr("")
 
     kangaroo_access_token: SecretStr = SecretStr("")
+
+    # Voice approvals (kangaroo.voice). Both must be set, or voice stays off.
+    elevenlabs_api_key: SecretStr = SecretStr("")
+    elevenlabs_agent_id: str = ""
     kangaroo_max_concurrent_runs: int = 2
     kangaroo_log_level: str = "INFO"
 
@@ -70,6 +76,7 @@ class Settings(BaseSettings):
             Role.EVIDENCE: self.kangaroo_model_evidence,
             Role.ADJUDICATOR: self.kangaroo_model_adjudicator,
             Role.ACTION: self.kangaroo_model_action,
+            Role.DETECTOR: self.kangaroo_model_detector,
         }
 
         return per_role[role].strip() or self.kangaroo_model_default

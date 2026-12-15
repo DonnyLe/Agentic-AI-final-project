@@ -1,0 +1,148 @@
+import type {
+  Approvers,
+  BoardTicket,
+  CaseSummary,
+  Evaluation,
+  NewReview,
+  Participant,
+  PolicyView,
+  Review,
+  RunDetail,
+  Segment,
+  StoredCase,
+  VoiceSession,
+} from "@/api/types.ts";
+import { readStored, writeStored } from "@/lib/storage.ts";
+
+const TOKEN_KEY = "kangaroo.accessToken";
+
+/** Whose precedent memory runs use; blank means the server's default user. */
+const USER_KEY = "kangaroo.userId";
+
+export function readToken(): string {
+  return readStored(TOKEN_KEY);
+}
+
+export function saveToken(token: string) {
+  writeStored(TOKEN_KEY, token);
+}
+
+export function readUserId(): string {
+  return readStored(USER_KEY);
+}
+
+export function saveUserId(userId: string) {
+  writeStored(USER_KEY, userId);
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The server's `detail`, or the status text when the body isn't JSON. */
+async function errorDetail(response: Response): Promise<string> {
+  try {
+    const body: { detail?: string } = await response.json();
+
+    return body.detail ?? response.statusText;
+  } catch {
+    return response.statusText;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  const token = readToken();
+
+  if (token) {
+    headers.set("x-access-token", token);
+  }
+
+  const userId = readUserId();
+
+  if (userId) {
+    headers.set("x-user-id", userId);
+  }
+
+  if (init.body) {
+    headers.set("content-type", "application/json");
+  }
+
+  const response = await fetch(path, { ...init, headers });
+
+  if (!response.ok) {
+    throw new ApiError(response.status, await errorDetail(response));
+  }
+
+  const data: T = await response.json();
+
+  return data;
+}
+
+const meetings = {
+  startReplay: (caseId: string, delaySeconds: number) =>
+    request<{ meeting_id: string }>("/api/meetings", {
+      method: "POST",
+      body: JSON.stringify({ case_id: caseId, delay_seconds: delaySeconds }),
+    }),
+  /** With no case, the meeting starts from a blank ticket board. */
+  startLive: (evidenceCaseId: string | null) =>
+    request<{ meeting_id: string }>("/api/meetings/live", {
+      method: "POST",
+      body: JSON.stringify({ evidence_case_id: evidenceCaseId }),
+    }),
+  setParticipants: (meetingId: string, participants: Participant[]) =>
+    request<{ ok: boolean }>(`/api/meetings/${meetingId}/participants`, {
+      method: "PUT",
+      body: JSON.stringify(participants),
+    }),
+  approvers: (meetingId: string, evaluationId: string) =>
+    request<Approvers>(`/api/meetings/${meetingId}/runs/${evaluationId}/approvers`),
+  /** The meeting room's decision: refused unless the reviewer may decide this run. */
+  decide: (meetingId: string, evaluationId: string, review: NewReview) =>
+    request<Review>(`/api/meetings/${meetingId}/runs/${evaluationId}/decision`, {
+      method: "POST",
+      body: JSON.stringify(review),
+    }),
+  board: (meetingId: string) => request<BoardTicket[]>(`/api/meetings/${meetingId}/board`),
+  sendSegment: (meetingId: string, speaker: string, text: string) =>
+    request<Segment>(`/api/meetings/${meetingId}/segments`, {
+      method: "POST",
+      body: JSON.stringify({ speaker, text }),
+    }),
+  end: (meetingId: string) =>
+    request<{ ok: boolean }>(`/api/meetings/${meetingId}/end`, { method: "POST" }),
+};
+
+export const api = {
+  cases: () => request<CaseSummary[]>("/api/cases"),
+  getCase: (id: string) => request<StoredCase>(`/api/cases/${encodeURIComponent(id)}`),
+  evaluations: (caseId?: string) =>
+    request<Evaluation[]>(
+      caseId ? `/api/evaluations?case_id=${encodeURIComponent(caseId)}` : "/api/evaluations",
+    ),
+  run: (id: string) => request<RunDetail>(`/api/runs/${id}`),
+  startRun: (caseId: string) =>
+    request<{ evaluation_id: string }>("/api/runs", {
+      method: "POST",
+      body: JSON.stringify({ case_id: caseId }),
+    }),
+  review: (evaluationId: string, review: NewReview) =>
+    request<Review>(`/api/evaluations/${evaluationId}/reviewer-decision`, {
+      method: "POST",
+      body: JSON.stringify(review),
+    }),
+  policy: () => request<PolicyView>("/api/policy"),
+  meetings,
+  /** Only those of `approvers` the policy lets decide end up in the session. */
+  voiceSession: (evaluationId: string, approvers: string[]) =>
+    request<VoiceSession>("/api/voice/session", {
+      method: "POST",
+      body: JSON.stringify({ evaluation_id: evaluationId, approvers }),
+    }),
+};

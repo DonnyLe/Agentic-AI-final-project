@@ -7,8 +7,9 @@ the reviewer's decision.
 import json
 import uuid
 
+from kangaroo.ai.agents.guards import same_person
 from kangaroo.ai.tools.actions import build_action_tool
-from kangaroo.db.records import ActionRecord, EvaluationRecord, ReviewRecord
+from kangaroo.db.records import ActionRecord, EvaluationRecord, ReviewChoice, ReviewRecord
 from kangaroo.db.repository import Repository
 from kangaroo.models.decision import Operation, ProposedAction, ReviewStatus, Verdict
 from kangaroo.models.golden import normalize_label
@@ -35,12 +36,8 @@ def outcome_problems(outcome: str, policy: Policy) -> list[str]:
     return [
         f"{rule} is not a {tier} rule."
         for rule in rules
-        if not policy.has_rule(rule) or policy.rules[rule].tier != tier
+        if rule not in policy.rules or policy.rules[rule].tier != tier
     ]
-
-
-def _same_person(a: str, b: str) -> bool:
-    return " ".join(a.lower().split()) == " ".join(b.lower().split())
 
 
 async def execute(
@@ -94,7 +91,7 @@ class ReviewService:
         if evaluation.verdict == Verdict.NEEDS_REVIEW:
             raise ReviewError("The agents didn't settle this case. Choose the outcome instead.")
 
-        if any(_same_person(reviewer, p) for p in evaluation.proposers):
+        if any(same_person(reviewer, p) for p in evaluation.proposers):
             raise ReviewError(f"{reviewer} proposed this action and can't approve it.")
 
         await self._claim(evaluation_id, "approved")
@@ -136,3 +133,34 @@ class ReviewService:
         await self.repo.review_precedent(evaluation_id, "corrected", label, label.split()[1:], note)
 
         return review
+
+    async def decline(self, evaluation_id: uuid.UUID, reviewer: str, note: str) -> ReviewRecord:
+        """Don't run the proposed action, without saying what the right outcome was.
+
+        Unlike `reject`, nothing is saved as a human correction: the reviewer only declined.
+        """
+        await self._pending(evaluation_id)
+
+        if not note.strip():
+            raise ReviewError("Give a reason for declining.")
+
+        await self._claim(evaluation_id, "rejected")
+
+        return await self.repo.add_review(evaluation_id, "reject", reviewer, note)
+
+    async def decide(
+        self,
+        evaluation_id: uuid.UUID,
+        reviewer: str,
+        decision: ReviewChoice,
+        note: str,
+        outcome: str | None,
+    ) -> ReviewRecord:
+        """Approve, reject with an outcome, or decline: a spoken reject has no outcome picker."""
+        if decision == "approve":
+            return await self.approve(evaluation_id, reviewer, note)
+
+        if outcome is None:
+            return await self.decline(evaluation_id, reviewer, note)
+
+        return await self.reject(evaluation_id, reviewer, note, outcome)

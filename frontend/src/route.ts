@@ -5,6 +5,7 @@ export type Route =
   | { screen: "case"; caseId: string }
   | { screen: "runs" }
   | { screen: "run"; evaluationId: string }
+  | { screen: "meeting" }
   | { screen: "policy" };
 
 function parse(hash: string): Route {
@@ -20,6 +21,10 @@ function parse(hash: string): Route {
 
   if (screen === "runs") {
     return { screen: "runs" };
+  }
+
+  if (screen === "meeting") {
+    return { screen: "meeting" };
   }
 
   if (screen === "policy") {

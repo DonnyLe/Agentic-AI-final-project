@@ -2,12 +2,12 @@
 
 from pathlib import Path
 
-from corpus import load_cases
 from fakes import FakeEmbedder, ScriptedModels, structured
 
 from kangaroo.ai.agents.graph import build_graph
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.config import Role
+from kangaroo.data import load_cases
 from kangaroo.db.memory import InMemoryRepository
 from kangaroo.evaluation.baseline import BaselineOutput, baseline_label, baseline_messages
 from kangaroo.evaluation.results import ResultRow, read_results, write_results
@@ -57,7 +57,11 @@ def test_baseline_sees_the_policy_and_evidence_and_labels_like_the_system() -> N
 
 async def test_evaluator_runs_both_systems_without_a_database() -> None:
     intake = IntakeResult(
-        action_class="T1", action_summary="note", proposers=["Tom Ricci"], cited_segment_ids=[]
+        action_class="T1",
+        action_summary="note",
+        decisive_facts="an objection is open",
+        proposers=["Tom Ricci"],
+        cited_segment_ids=[],
     )
     verdict = AdjudicatorOutput(verdict="violation", broken_rule_ids=["R1.1"], rationale="open")
     models = ScriptedModels(

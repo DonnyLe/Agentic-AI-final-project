@@ -7,6 +7,18 @@ const BAYER = [
   39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ].map((n) => n / 64);
 
+/** Density at one cell: a slow wave plus a drifting blob, faded in from the left and both edges. */
+function cellValue(nx: number, ny: number, t: number, fadeFrom: number, level: number) {
+  const wave = Math.sin(nx * 6.0 + t * 1.3) * Math.cos(ny * 5.0 - t) * 0.5 + 0.5;
+  const blobX = 0.65 + Math.sin(t * 0.7) * 0.15;
+  const blobY = 0.45 + Math.cos(t * 0.5) * 0.2;
+  const distance = Math.hypot(nx - blobX, (ny - blobY) * 1.4);
+  const blob = Math.max(0, 1 - distance * 1.8);
+  const fade = Math.max(0, Math.min(1, (nx - fadeFrom) / 0.3, (1 - ny) * 2.5, ny * 4));
+
+  return (wave * 0.45 + blob * 0.75) * level * fade;
+}
+
 interface DitherFieldProps {
   /** 0 = nearly empty, 1 = dense. Changing it doesn't restart the animation. */
   intensity: number;
@@ -57,15 +69,7 @@ export function DitherField({
 
       for (let y = 0; y < height; y += 1) {
         for (let x = 0; x < width; x += 1) {
-          const nx = x / width;
-          const ny = y / height;
-          const wave = Math.sin(nx * 6.0 + t * 1.3) * Math.cos(ny * 5.0 - t) * 0.5 + 0.5;
-          const blobX = 0.65 + Math.sin(t * 0.7) * 0.15;
-          const blobY = 0.45 + Math.cos(t * 0.5) * 0.2;
-          const distance = Math.hypot(nx - blobX, (ny - blobY) * 1.4);
-          const blob = Math.max(0, 1 - distance * 1.8);
-          const fade = Math.max(0, Math.min(1, (nx - fadeFrom) / 0.3, (1 - ny) * 2.5, ny * 4));
-          const value = (wave * 0.45 + blob * 0.75) * level * fade;
+          const value = cellValue(x / width, y / height, t, fadeFrom, level);
           const threshold = BAYER[(y % 8) * 8 + (x % 8)] ?? 1;
           const offset = (y * width + x) * 4;
 

@@ -8,6 +8,9 @@ from pydantic import BaseModel
 # approved / corrected: a reviewer approved the agent's outcome or chose another one.
 type PrecedentSource = Literal["seed", "agent", "approved", "corrected"]
 
+# Whose memory a run reads and adds to when the request names no user.
+DEFAULT_USER = "default"
+
 
 class Precedent(BaseModel):
     case_id: str

@@ -5,10 +5,11 @@ import json
 from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolCall, ToolMessage
+from langchain_core.tools import BaseTool
 
 from kangaroo.ai.agents import guards
 from kangaroo.ai.agents.prompts import UNTRUSTED, render_case
-from kangaroo.ai.agents.state import Node, RunState, Update, add_flag, emit, guarded
+from kangaroo.ai.agents.state import Node, RunState, Update, emit, guarded
 from kangaroo.ai.llm import ModelProvider, structured_call, with_retries
 from kangaroo.ai.tools.evidence import build_evidence_tools
 from kangaroo.config import Role
@@ -71,48 +72,11 @@ def make_evidence(models: ModelProvider, policy: Policy) -> Node:
             if not reply.tool_calls:
                 break
 
-            # Run this reply's new calls together; repeats get a note instead of a rerun.
-            keys = [_call_key(call) for call in reply.tool_calls]
-            fresh: dict[str, ToolCall] = {}
+            results, injected = await _run_round(reply.tool_calls, tools, seen)
+            messages.extend(results)
 
-            for call, key in zip(reply.tool_calls, keys, strict=True):
-                if key not in seen and key not in fresh:
-                    fresh[key] = call
-                    emit("evidence", TraceKind.TOOL_CALL, call["name"], args=call["args"])
-
-            outputs = await asyncio.gather(
-                *(_run_tool(tools, call["name"], call["args"]) for call in fresh.values())
-            )
-            results = dict(zip(fresh, outputs, strict=True))
-
-            for call, key in zip(reply.tool_calls, keys, strict=True):
-                if key in seen:
-                    note = "You already made this exact call; the result is unchanged. Move on."
-                    emit(
-                        "evidence",
-                        TraceKind.TOOL_CALL,
-                        f"{call['name']} (repeat)",
-                        args=call["args"],
-                    )
-                    messages.append(ToolMessage(content=note, tool_call_id=call["id"]))
-                    continue
-
-                output = results[key]
-                seen[key] = output
-                injected = _injection_in(output)
-
-                if injected:
-                    flags = add_flag(flags, guards.FLAG_POSSIBLE_INJECTION)
-
-                emit(
-                    "evidence",
-                    TraceKind.TOOL_RESULT,
-                    f"{call['name']} returned {len(output)} chars",
-                    tool=call["name"],
-                    output=output[:LOG_LIMIT],
-                    possible_injection=injected,
-                )
-                messages.append(ToolMessage(content=output, tool_call_id=call["id"]))
+            if injected:
+                flags = guards.add_flag(flags, guards.FLAG_POSSIBLE_INJECTION)
 
         report = await structured_call(
             model, EvidenceReport, findings_messages(messages, state.supervisor)
@@ -135,11 +99,64 @@ def make_evidence(models: ModelProvider, policy: Policy) -> Node:
     return evidence
 
 
+async def _run_round(
+    calls: list[ToolCall], tools: dict[str, BaseTool], seen: dict[str, str]
+) -> tuple[list[ToolMessage], bool]:
+    """Run one reply's new calls together; a repeated call gets a note instead of a rerun."""
+    keys = [_call_key(call) for call in calls]
+    fresh: dict[str, ToolCall] = {}
+
+    for call, key in zip(calls, keys, strict=True):
+        if key not in seen and key not in fresh:
+            fresh[key] = call
+            emit("evidence", TraceKind.TOOL_CALL, call["name"], args=call["args"])
+
+    outputs = await asyncio.gather(
+        *(_run_tool(tools, call["name"], call["args"]) for call in fresh.values())
+    )
+    results = dict(zip(fresh, outputs, strict=True))
+    messages: list[ToolMessage] = []
+    injected = False
+
+    for call, key in zip(calls, keys, strict=True):
+        if key in seen:
+            messages.append(_repeat_message(call))
+            continue
+
+        seen[key] = results[key]
+        message, flagged = _result_message(call, results[key])
+        messages.append(message)
+        injected = injected or bool(flagged)
+
+    return messages, injected
+
+
+def _repeat_message(call: ToolCall) -> ToolMessage:
+    emit("evidence", TraceKind.TOOL_CALL, f"{call['name']} (repeat)", args=call["args"])
+    note = "You already made this exact call; the result is unchanged. Move on."
+
+    return ToolMessage(content=note, tool_call_id=call["id"])
+
+
+def _result_message(call: ToolCall, output: str) -> tuple[ToolMessage, list[str]]:
+    injected = _injection_in(output)
+    emit(
+        "evidence",
+        TraceKind.TOOL_RESULT,
+        f"{call['name']} returned {len(output)} chars",
+        tool=call["name"],
+        output=output[:LOG_LIMIT],
+        possible_injection=injected,
+    )
+
+    return ToolMessage(content=output, tool_call_id=call["id"]), injected
+
+
 def _call_key(call: ToolCall) -> str:
     return f"{call['name']}:{json.dumps(call['args'], sort_keys=True)}"
 
 
-async def _run_tool(tools: dict[str, Any], name: str, args: dict[str, Any]) -> str:
+async def _run_tool(tools: dict[str, BaseTool], name: str, args: dict[str, Any]) -> str:
     if name not in tools:
         return json.dumps({"error": f"Unknown tool {name}"})
 

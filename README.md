@@ -16,9 +16,13 @@ and later similar cases retrieve that decision.
 
 ## How a case flows
 
-1. **Intake** (LLM) classifies the candidate action's tier (T1-T4) and its proposers.
-2. **Precedent search** (code) embeds a short case description with Cloudflare Workers AI
-   and finds the most similar past decisions in Postgres (pgvector cosine distance).
+1. **Intake** (LLM) classifies the candidate action's tier (T1-T4), its proposers, and
+   the decisive facts of the meeting (objections, owners, approvals; no verdict).
+2. **Precedent search** (code) embeds a short case description, decisive facts included,
+   with Cloudflare Workers AI and finds the most similar past decisions in Postgres
+   (pgvector cosine distance). It searches only the requesting user's precedents and the
+   shared seed ones, and skips precedents for the case itself (and, in a meeting, for the
+   stored case the meeting replays).
 3. **Supervisor** (LLM) picks evidence tasks, adjudicates, or escalates. At most two
    evidence rounds.
 4. **Evidence agent** (LLM + 8 read-only tools) gathers findings with sources.
@@ -32,6 +36,12 @@ and later similar cases retrieve that decision.
 A proposer can't approve their own action. A reviewer who rejects picks the correct
 outcome (`none` or a tier and its rules) and gives a reason; the original action doesn't
 run, and the saved precedent is updated so later cases see the correction.
+
+Each user has their own precedent memory. API calls that start runs or meetings, and
+`GET /api/precedents`, read the user from the `X-User-Id` header (`default` when it's
+absent; the frontend sends the `kangaroo.userId` value from localStorage). The header is
+not authentication: it keeps users' past decisions apart, but anyone with the access
+token can name any user.
 
 ## Prerequisites
 
@@ -100,6 +110,39 @@ The run script only reads the case IDs from `golden.csv` and only `id` and `cont
 from the corpus. It skips rows already saved, so an interrupted run resumes;
 `--rerun-outages` retries runs that failed because of rate limits or provider errors.
 The scoring script is the only code that reads the labels.
+
+## Meeting room and voice approvals
+
+The **Meeting room** screen replays a recorded meeting line by line, or runs a live one. Kangaroo
+detects actions people propose (`KANGAROO_MODEL_DETECTOR`), runs each through the usual graph,
+and asks the right person to approve with the same card as the review queue, or by voice.
+
+A live meeting runs on one shared laptop: each person has a push-to-talk button (or holds their
+number key), and what they say while holding it is credited to them. It starts from a **blank
+board** by default: no tickets, and the team is whoever has spoken. Tickets approved during the
+meeting land on the board (`GET /api/meetings/{id}/board`), so a later proposal sees them as
+possible duplicates. Pick a stored case instead to borrow its roster and tickets.
+
+Each person at the laptop picks a role (and optionally a component they own), and the blank
+board's roster comes from those. The meeting room then names who may decide each prompt by the
+policy's tier table, in code, with no extra model calls: an engineer for a ticket (T2), a
+required attendee for a hold (T3), the component's owner for a code change (T4), never a
+proposer. Card decisions go through `POST /api/meetings/{id}/runs/{run}/decision`, which refuses
+anyone else; voice sessions only include eligible people.
+
+With **Ask out loud at pauses** on, Kangaroo waits until nobody has held a talk button for 3
+seconds, then starts the voice call itself and puts the prompt to everyone at the laptop who may
+decide it, one prompt at a time. Whoever answers holds their name button during the call (it
+doesn't transcribe then), so nobody has to say their name.
+
+Voice runs an ElevenLabs agent in the approver's browser. Set `ELEVENLABS_API_KEY` (read access
+to ElevenAgents is enough) and `ELEVENLABS_AGENT_ID`; without both the voice button is off and
+the card still works. The agent records a decision with its `record_decision` **client tool**
+(`decision`: approve or reject, `reason`), which runs in the meeting page: the page records it
+through the meeting decision endpoint under whoever held their name button (or the only eligible
+person), and tells the agent whether it was recorded. Nothing calls back into the server from
+ElevenLabs, so this works locally too. The agent needs the dynamic variables `approver_name`,
+`proposer`, `action` and `summary`, which `POST /api/voice/session` returns.
 
 ## Tests and checks
 
