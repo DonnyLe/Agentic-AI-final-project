@@ -52,7 +52,8 @@ RUNS = 3
 OUTAGE_RE = re.compile(r"429|rate.?limit|timed? ?out|timeout|connection|overloaded|50[0-4]", re.I)
 
 
-async def kangaroo_run(graph: CompiledStateGraph, case: Case):
+async def run_outcome(graph: CompiledStateGraph, case: Case) -> RunOutcome:
+    """Run one case through the graph and return its outcome, dropping the trace."""
     outcome: RunOutcome | None = None
 
     async for item in stream_run(graph, case):
@@ -60,6 +61,12 @@ async def kangaroo_run(graph: CompiledStateGraph, case: Case):
             outcome = item
 
     assert outcome is not None
+
+    return outcome
+
+
+def outcome_fields(outcome: RunOutcome) -> dict:
+    """The result-row fields a Kangaroo outcome fills in."""
     decision = outcome.decision
     agent_error = decision.rationale if "agent_error" in decision.flags else ""
 
@@ -117,7 +124,7 @@ class Evaluator:
         """The run's result fields; a failure is saved as an `error` row and scored wrong."""
         try:
             if system == "kangaroo":
-                return await kangaroo_run(self.graph, case)
+                return outcome_fields(await run_outcome(self.graph, case))
 
             model = self.models.for_role(Role.ADJUDICATOR)
 
@@ -142,7 +149,7 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
-def _commit() -> str:
+def commit_label() -> str:
     """Short HEAD SHA, marked when the working tree has uncommitted changes."""
     try:
         sha = _git("rev-parse", "--short", "HEAD")
@@ -221,7 +228,7 @@ def _write_meta(
 ) -> None:
     meta = {
         "date": date.today().isoformat(),
-        "commit": _commit(),
+        "commit": commit_label(),
         "models": models.model_names(),
         "embedding_model": settings.kangaroo_embedding_model,
         "policy_version": policy.version,

@@ -1,6 +1,7 @@
 """One saved row per run, shared by the run and scoring scripts."""
 
 import csv
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -41,25 +42,31 @@ class ResultRow(BaseModel):
         return (self.case_id, self.system, self.run)
 
 
-FIELDS = list(ResultRow.model_fields)
-
-
-def read_results(path: Path = RESULTS_PATH) -> list[ResultRow]:
+def read_rows[Row: BaseModel](path: Path, model: type[Row]) -> list[Row]:
     if not path.exists():
         return []
 
     with path.open(encoding="utf-8", newline="") as f:
-        return [ResultRow.model_validate(row) for row in csv.DictReader(f)]
+        return [model.model_validate(row) for row in csv.DictReader(f)]
 
 
-def write_results(rows: list[ResultRow], path: Path = RESULTS_PATH) -> None:
+def write_rows(rows: Sequence[BaseModel], path: Path, fields: list[str]) -> None:
+    """Write `rows` in the order given, through a temporary file so a crash can't truncate."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    ordered = sorted(rows, key=lambda r: (r.case_id, r.system, r.run))
     tmp = path.with_suffix(".tmp")
 
     with tmp.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDS)
+        writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
-        writer.writerows(row.model_dump(mode="json") for row in ordered)
+        writer.writerows(row.model_dump(mode="json") for row in rows)
 
     tmp.replace(path)
+
+
+def read_results(path: Path = RESULTS_PATH) -> list[ResultRow]:
+    return read_rows(path, ResultRow)
+
+
+def write_results(rows: list[ResultRow], path: Path = RESULTS_PATH) -> None:
+    ordered = sorted(rows, key=lambda r: (r.case_id, r.system, r.run))
+    write_rows(ordered, path, list(ResultRow.model_fields))
