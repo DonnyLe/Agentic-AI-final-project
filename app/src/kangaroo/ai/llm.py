@@ -48,6 +48,7 @@ class OpenAICompatibleModels:
                 base_url=settings.llm_base_url,
                 api_key=settings.openrouter_api_key,
                 temperature=0,
+                reasoning_effort=settings.llm_reasoning_effort.strip() or None,
                 timeout=90,
                 max_retries=6,
                 rate_limiter=limiter,

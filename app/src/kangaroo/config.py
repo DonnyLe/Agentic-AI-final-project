@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     kangaroo_model_action: str = ""
     kangaroo_model_detector: str = ""
 
+    # Sent as `reasoning_effort` when set. "none" turns off thinking on models that think
+    # by default (e.g. Qwen 3.5 on Ollama), which otherwise makes each call take minutes.
+    llm_reasoning_effort: str = ""
+
     # Shared across roles; OpenRouter's free tier allows about 20 requests a minute.
     llm_requests_per_minute: float = 16
 
