@@ -6,7 +6,6 @@ import json
 import re
 import uuid
 from collections.abc import AsyncIterator, Sequence
-from datetime import datetime
 from typing import Any
 
 import httpx
@@ -24,7 +23,6 @@ from kangaroo.api.services import Services
 from kangaroo.config import Role, Settings
 from kangaroo.data import load_cases, load_golden_labels
 from kangaroo.db.memory import InMemoryRepository
-from kangaroo.integrations.google_calendar import Busy, CreatedEvent
 from kangaroo.live.meetings import MeetingService
 from kangaroo.models.agent_io import AdjudicatorOutput, IntakeResult, SupervisorDecision
 from kangaroo.models.decision import ActionDraft
@@ -219,47 +217,3 @@ async def start_and_wait(client: httpx.AsyncClient, case_id: str) -> dict:
     assert started.status_code == 202
 
     return await wait_for_completion(client, started.json()["evaluation_id"])
-
-
-class FakeCalendar:
-    """A CalendarClient with set busy blocks; records the holds it creates."""
-
-    def __init__(
-        self, busy: dict[str, list[Busy] | None] | None = None, email: str | None = "host@team.test"
-    ) -> None:
-        self.busy = busy or {}
-        self.email = email
-        self.holds: list[dict[str, Any]] = []
-        self.queries: list[tuple[list[str], datetime, datetime]] = []
-
-    async def connected_email(self) -> str | None:
-        return self.email
-
-    async def free_busy(
-        self, emails: list[str], start: datetime, end: datetime
-    ) -> dict[str, list[Busy] | None]:
-        self.queries.append((emails, start, end))
-
-        return {email: self.busy.get(email, []) for email in emails}
-
-    async def create_hold(
-        self,
-        title: str,
-        description: str,
-        start: datetime,
-        end: datetime,
-        attendee_emails: list[str],
-    ) -> CreatedEvent:
-        self.holds.append(
-            {
-                "title": title,
-                "description": description,
-                "start": start,
-                "end": end,
-                "attendees": attendee_emails,
-            }
-        )
-
-        return CreatedEvent(
-            event_id=f"evt{len(self.holds)}", url=f"https://calendar.test/evt{len(self.holds)}"
-        )

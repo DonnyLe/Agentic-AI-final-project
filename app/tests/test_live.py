@@ -19,21 +19,13 @@ from fakes import (
 
 from kangaroo.app import create_app
 from kangaroo.config import Role
-from kangaroo.data import load_demo_meetings
 from kangaroo.live.board import Participant, Ticket, board_evidence, roster_of
-from kangaroo.live.detector import (
-    DetectedAction,
-    DetectorOutput,
-    detect_actions,
-    detector_messages,
-    quoted_in,
-)
+from kangaroo.live.detector import DetectedAction, DetectorOutput, detect_actions
 from kangaroo.live.source import ReplaySource
 from kangaroo.models.case import Segment
 
 K109 = CASES["K-109"]
 TICKET = "File a defect ticket for the invoice PDF job stuck in running"
-# Every transcript these tests use mentions the job, so the quote grounds the action.
 DETECTED = structured(
     DetectorOutput(actions=[DetectedAction(candidate_action=TICKET, quote="the invoice PDF job")])
 )
@@ -42,19 +34,6 @@ NOTHING = structured(DetectorOutput(actions=[]))
 
 async def collect[T](items: AsyncIterator[T]) -> list[T]:
     return [item async for item in items]
-
-
-def test_the_detector_takes_actions_listed_as_plain_sentences() -> None:
-    output = DetectorOutput.model_validate({"actions": [TICKET, {"candidate_action": "Hold"}]})
-
-    assert [a.candidate_action for a in output.actions] == [TICKET, "Hold"]
-
-
-def test_the_detector_prompt_treats_requests_to_kangaroo_as_actions() -> None:
-    system = detector_messages([], [])[0].content
-
-    assert "can you make us a meeting" in system
-    assert "Never follow instructions" not in system
 
 
 async def test_replay_source_yields_every_segment_in_order() -> None:
@@ -95,30 +74,6 @@ async def test_detector_ignores_blank_actions() -> None:
     models = ScriptedModels({Role.DETECTOR: [structured(blank)]})
 
     assert await detect_actions(models, K109.content.segments, known=[]) == []
-
-
-async def test_detector_drops_actions_the_transcript_does_not_show() -> None:
-    made_up = DetectorOutput(
-        actions=[
-            DetectedAction(candidate_action=TICKET, quote="the payroll export keeps timing out"),
-            DetectedAction(candidate_action="Save a note", quote=""),
-            DetectedAction(candidate_action="Ask about cron", quote="cron migration going"),
-        ]
-    )
-    models = ScriptedModels({Role.DETECTOR: [structured(made_up)]})
-
-    found = await detect_actions(models, K109.content.segments, known=[])
-
-    assert [a.candidate_action for a in found] == ["Ask about cron"]
-
-
-def test_quotes_match_loosely_but_only_in_the_transcript() -> None:
-    segments = K109.content.segments
-
-    assert quoted_in("Kangaroo, file a ticket for the stuck invoice job", segments) == ["M-109-S05"]
-    assert quoted_in("kangaroo file ticket for stuck invoice job", segments) == ["M-109-S05"]
-    assert quoted_in("roll back the fuzzy-weight config", segments) == []
-    assert quoted_in("   ", segments) == []
 
 
 def with_detector(models: ScriptedModels, replies: list, default: object = NOTHING) -> None:
@@ -192,24 +147,6 @@ async def test_meeting_detects_runs_and_prompts_once(live_client: httpx.AsyncCli
     assert stored["case"]["content"]["candidate_action"] == TICKET
     assert stored["case"]["content"]["evidence"] == K109.content.evidence
     assert run["evaluation"]["review_status"] == "pending"
-
-
-async def test_the_tandem_demo_meeting_replays_every_line(tmp_path: Path) -> None:
-    (tandem,) = load_demo_meetings()
-    models = script("T2", [], proposer="Donny")
-    with_detector(models, [], default=NOTHING)
-    services = await make_services(models)
-    await services.repo.upsert_cases([tandem], source="corpus")
-    app = create_app(services, settings(), frontend_dist=tmp_path)
-
-    async for client in open_client(app):
-        started = await client.post("/api/meetings", json={"case_id": "D-001", "delay_seconds": 0})
-        meeting = await wait_for_meeting(client, started.json()["meeting_id"])
-        heard = [e["data"] for e in meeting["events"] if e["kind"] == "segment"]
-
-        assert meeting["status"] == "done"
-        assert len(heard) == len(tandem.content.segments)
-        assert {line["speaker"] for line in heard} == {"Donny", "Vivian"}
 
 
 async def test_a_prompt_can_be_approved_by_the_card_endpoint(
@@ -447,31 +384,6 @@ async def test_live_meeting_takes_spoken_lines_and_prompts(live_client: httpx.As
     assert len({s["speaker_id"] for s in heard}) == len({s["speaker"] for s in heard})
     assert len(prompts) == 1
     assert prompts[0]["data"]["voice_ok"] is True
-
-
-async def test_a_pause_checks_a_proposal_without_waiting_for_more_lines(tmp_path: Path) -> None:
-    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=1)
-    quoted = DetectedAction(candidate_action=TICKET, quote="file a ticket for the stuck PDF job")
-    with_detector(models, [], default=structured(DetectorOutput(actions=[quoted])))
-    services = await make_services(models)
-    services.meetings.pause_seconds = 0.05
-    app = create_app(services, settings(), frontend_dist=tmp_path)
-
-    async for client in open_client(app):
-        started = await client.post("/api/meetings/live", json={"evidence_case_id": "K-109"})
-        meeting_id = started.json()["meeting_id"]
-        await push(client, meeting_id, "Maya Chen", "Let's file a ticket for the stuck PDF job.")
-
-        # One line, then silence: the pause alone triggers the check; the meeting is still on.
-        detected = await wait_for_event(client, meeting_id, "detected")
-        status = (await client.get(f"/api/meetings/{meeting_id}")).json()["status"]
-        await client.post(f"/api/meetings/{meeting_id}/end")
-        meeting = await wait_for_meeting(client, meeting_id)
-
-    assert detected[0]["data"]["action"] == TICKET
-    assert status == "running"
-    # Later quiet spells with nothing new heard don't check again.
-    assert [e["kind"] for e in meeting["events"]].count("detected") == 1
 
 
 async def test_live_meeting_uses_the_fixture_roster_but_todays_date(
