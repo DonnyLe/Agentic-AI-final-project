@@ -11,6 +11,9 @@ from kangaroo.ai.agents.guards import same_person
 from kangaroo.ai.tools.actions import build_action_tool
 from kangaroo.db.records import ActionRecord, EvaluationRecord, ReviewChoice, ReviewRecord
 from kangaroo.db.repository import Repository
+from kangaroo.integrations.google_calendar import CalendarClient, CalendarError
+from kangaroo.integrations.holds import HoldError, overlaps, plan_hold
+from kangaroo.models.case import Case
 from kangaroo.models.decision import Operation, ProposedAction, ReviewStatus, Verdict
 from kangaroo.models.golden import normalize_label
 from kangaroo.policy import Policy
@@ -40,15 +43,77 @@ def outcome_problems(outcome: str, policy: Policy) -> list[str]:
     ]
 
 
+def uses_live_calendar(case: Case) -> bool:
+    """Only holds from a live meeting go to Google; corpus cases' attendees are fictional."""
+    return case.content.evidence.get("live_calendar") is True
+
+
+async def create_real_hold(
+    repo: Repository,
+    calendar: CalendarClient,
+    evaluation_id: uuid.UUID,
+    action: ProposedAction,
+    case: Case,
+    authorized_by: str,
+) -> ActionRecord:
+    """Create the approved hold on the host's Google Calendar, after R3.2's fresh check."""
+    if action.draft is None:
+        raise ReviewError("The hold has no draft to create.")
+
+    try:
+        plan = plan_hold(action.draft, dict(case.content.evidence), case.content.meeting_timezone)
+        emails = [a.email for a in plan.attendees]
+        busy = await calendar.free_busy(emails, plan.start, plan.end)
+        now_busy = [
+            a.name
+            for a in plan.attendees
+            if (blocks := busy.get(a.email)) and overlaps(blocks, plan.start, plan.end)
+        ]
+
+        if now_busy:
+            raise ReviewError(
+                f"{', '.join(now_busy)} became busy at that time since it was checked "
+                "(policy R3.2). Reject it and choose another time."
+            )
+
+        event = await calendar.create_hold(
+            plan.title,
+            f"{plan.description}\n\nTentative hold from Kangaroo, approved by {authorized_by}.",
+            plan.start,
+            plan.end,
+            emails,
+        )
+    except (HoldError, CalendarError) as error:
+        raise ReviewError(str(error)) from error
+
+    return await repo.add_action(
+        evaluation_id,
+        Operation.CREATE_HOLD.value,
+        plan.title,
+        plan.description,
+        authorized_by,
+        external_id=event.event_id,
+        external_url=event.url,
+    )
+
+
 async def execute(
     repo: Repository,
     evaluation_id: uuid.UUID,
     action: ProposedAction | None,
     authorized_by: str,
+    calendar: CalendarClient | None = None,
+    case: Case | None = None,
 ) -> ActionRecord | None:
-    """Run the proposed operation through the write tool. Held cases run nothing."""
+    """Run the proposed operation through the write tool. Held cases run nothing. A live
+    meeting's hold goes to the host's Google Calendar when one is connected."""
     if action is None or action.operation is Operation.HOLD_FOR_REVIEW:
         return None
+
+    live = calendar is not None and case is not None and uses_live_calendar(case)
+
+    if action.operation is Operation.CREATE_HOLD and calendar and case and live:
+        return await create_real_hold(repo, calendar, evaluation_id, action, case, authorized_by)
 
     draft = action.draft
     tool = build_action_tool(repo, evaluation_id, authorized_by)
@@ -64,9 +129,12 @@ async def execute(
 
 
 class ReviewService:
-    def __init__(self, repo: Repository, policy: Policy) -> None:
+    def __init__(
+        self, repo: Repository, policy: Policy, calendar: CalendarClient | None = None
+    ) -> None:
         self.repo = repo
         self.policy = policy
+        self.calendar = calendar
 
     async def _pending(self, evaluation_id: uuid.UUID) -> EvaluationRecord:
         evaluation = await self.repo.get_evaluation(evaluation_id)
@@ -97,8 +165,14 @@ class ReviewService:
         await self._claim(evaluation_id, "approved")
 
         try:
+            stored = await self.repo.get_case(evaluation.case_id)
             await execute(
-                self.repo, evaluation_id, evaluation.proposed_action, authorized_by=reviewer
+                self.repo,
+                evaluation_id,
+                evaluation.proposed_action,
+                authorized_by=reviewer,
+                calendar=self.calendar,
+                case=stored.case if stored else None,
             )
         except Exception:
             await self.repo.set_review_status(evaluation_id, "pending")

@@ -5,6 +5,7 @@ import type { CaseSummary } from "@/api/types.ts";
 import { INPUT } from "@/components/classes.ts";
 import { Notice } from "@/components/Notice.tsx";
 import { PillToggle } from "@/components/PillToggle.tsx";
+import { GoogleCalendarCard } from "@/screens/meeting/components/GoogleCalendarCard.tsx";
 import type { Meeting } from "@/screens/meeting/room.ts";
 
 const SPEEDS = [
@@ -93,6 +94,7 @@ export function Setup({ cases, onStart }: SetupProps) {
             ))}
           </select>
         )}
+        {live && <GoogleCalendarCard />}
         <button
           type="button"
           onClick={() => void begin()}

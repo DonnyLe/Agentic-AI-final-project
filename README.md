@@ -179,6 +179,33 @@ person), and tells the agent whether it was recorded. Nothing calls back into th
 ElevenLabs, so this works locally too. The agent needs the dynamic variables `approver_name`,
 `proposer`, `action` and `summary`, which `POST /api/voice/session` returns.
 
+## Google Calendar holds
+
+With `KANGAROO_CALENDAR=google`, a hold approved in a **live, blank-board** meeting becomes a
+real tentative event on the meeting host's Google Calendar. Replays, stored cases and the eval
+stay simulated, because their attendees are fictional.
+
+- **One account, the host's.** The host presses **Connect** on the meeting room's setup screen
+  and signs in with Google once. The refresh token is stored encrypted with `KANGAROO_SECRET_KEY`.
+  Kangaroo asks only for `calendar.events.owned` (create events on the host's own calendars) and
+  `calendar.events.freebusy` (busy/free of calendars shared with the host), plus `openid email`.
+- **Attendees by email.** Add each person's email next to their role. A hold invites those
+  addresses; a person without one can't be on a real hold (the approval says so).
+- **Busy/free only.** During the run, the evidence agent's `check_availability` asks Google for
+  the attendees' busy blocks on that day, never event titles. A calendar the host can't see comes
+  back as *unknown*, not free. Working hours default to 09:00-17:00 in the host's time zone.
+- **Approval creates it.** Approving checks R3.1 and R3.3 in code (attendees on the roster with
+  emails, at most 60 minutes, in the future), checks busy/free again (R3.2), then creates a
+  `tentative` event with `sendUpdates=none`. The card links to the event. If someone became
+  busy in the meantime, nothing is created and the run stays pending.
+
+Setup, once: create a Google Cloud project; turn on the Google Calendar API; set up the OAuth
+consent screen as External, in Testing, with each teammate added as a test user (Google shows an
+"unverified app" warning in testing; that's expected); create an OAuth client of type Web
+application with the redirect URI `http://localhost:5173/api/google/callback` (and the deployed
+URL's `/api/google/callback`); then fill in the `GOOGLE_*` settings and `KANGAROO_SECRET_KEY` in
+`app/.env` and run `uv run alembic upgrade head`.
+
 ## Tests and checks
 
 ```bash

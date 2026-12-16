@@ -64,7 +64,7 @@ async def start_live_meeting(
 ) -> MeetingStarted:
     try:
         meeting_id = await svc.meetings.start_live(
-            body.evidence_case_id, body.participants, user_id=user_id
+            body.evidence_case_id, body.participants, user_id=user_id, timezone=body.timezone
         )
     except CaseNotFoundError as error:
         raise HTTPException(

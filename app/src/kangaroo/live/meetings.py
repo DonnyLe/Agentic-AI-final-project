@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -84,6 +84,8 @@ class MeetingService:
         window: int = 12,
         poll_seconds: float = 0.2,
         run_timeout_seconds: float = 900,
+        live_calendar: bool = False,
+        pause_seconds: float = 4.0,
     ) -> None:
         self.repo = repo
         self.runs = runs
@@ -92,6 +94,11 @@ class MeetingService:
         self.window = window
         self.poll_seconds = poll_seconds
         self.run_timeout_seconds = run_timeout_seconds
+        # Blank-board meetings check holds against the host's Google Calendar.
+        self.live_calendar = live_calendar
+        # A quiet spell this long checks the lines heard since the last pass, so a proposal
+        # isn't left waiting for two more lines that may never come.
+        self.pause_seconds = pause_seconds
         self._meetings: dict[str, MeetingState] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._live: dict[str, QueueSource] = {}
@@ -120,13 +127,14 @@ class MeetingService:
         evidence_case_id: str | None = None,
         participants: Sequence[Participant] = (),
         user_id: str = DEFAULT_USER,
+        timezone: str | None = None,
     ) -> str:
         """A meeting fed by `push`, on a stored case's systems or on a blank board."""
         meeting_id = uuid.uuid4().hex[:12]
         self._people[meeting_id] = list(participants)
 
         if evidence_case_id is None:
-            stored = blank_case(meeting_id)
+            stored = blank_case(meeting_id, timezone)
         else:
             found = await self.repo.get_case(evidence_case_id)
 
@@ -240,7 +248,16 @@ class MeetingService:
         detecting: asyncio.Task[None] | None = None
 
         try:
-            async for segment in source.segments():
+            async for segment in with_pauses(source.segments(), self.pause_seconds):
+                if segment is None:
+                    if since_detection and (detecting is None or detecting.done()):
+                        since_detection = 0
+                        detecting = asyncio.create_task(
+                            self._detect_safely(meeting, stored, list(heard), known, watchers)
+                        )
+
+                    continue
+
                 heard.append(segment)
                 since_detection += 1
                 self._emit(meeting, "segment", **segment.model_dump())
@@ -345,7 +362,9 @@ class MeetingService:
         if stored.case.id == BLANK_BOARD_ID:
             people = self._people.get(meeting.id, [])
             tickets = await self.board(meeting.id)
-            update["evidence"] = board_evidence(people, heard, tickets, action)
+            update["evidence"] = board_evidence(
+                people, heard, tickets, action, live_calendar=self.live_calendar
+            )
 
         content = stored.case.content.model_copy(update=update)
 
@@ -413,6 +432,32 @@ class MeetingService:
                     return evaluation
 
                 await asyncio.sleep(self.poll_seconds)
+
+
+async def with_pauses(
+    segments: AsyncIterator[Segment], pause_seconds: float
+) -> AsyncIterator[Segment | None]:
+    """The segments, with a None each time `pause_seconds` pass without a new one."""
+    iterator = aiter(segments)
+    pending: asyncio.Task[Segment] = asyncio.ensure_future(anext(iterator))
+
+    try:
+        while True:
+            done, _ = await asyncio.wait({pending}, timeout=pause_seconds)
+
+            if not done:
+                yield None
+                continue
+
+            try:
+                segment = pending.result()
+            except StopAsyncIteration:
+                return
+
+            yield segment
+            pending = asyncio.ensure_future(anext(iterator))
+    finally:
+        pending.cancel()
 
 
 def _as_live(stored: StoredCase, meeting_id: str) -> StoredCase:

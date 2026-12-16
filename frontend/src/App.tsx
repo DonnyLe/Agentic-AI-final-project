@@ -56,7 +56,7 @@ export function App() {
         caseCount={cases.data?.length}
         pendingCount={runs.data?.filter((run) => run.review_status === "pending").length}
         activity={activity}
-        model={modelLabel(runs.data?.[0]?.models)}
+        model={modelLabel(policy.data?.models)}
         policyVersion={policy.data ? `v${policy.data.version}` : "—"}
       />
       <main className="flex min-w-0 flex-1 flex-col">
