@@ -14,6 +14,8 @@ interface ReviewFormProps {
   onSaved: () => void;
   /** Where the decision goes; the review queue's endpoint unless given. */
   submit?: (review: NewReview) => Promise<Review>;
+  /** The name to start with; the last name used here unless given. */
+  initialReviewer?: string | undefined;
 }
 
 /** Approve the proposal, or choose the correct outcome with a reason. */
@@ -22,8 +24,9 @@ export function ReviewForm({
   rules,
   onSaved,
   submit = (review) => api.review(evaluation.id, review),
+  initialReviewer,
 }: ReviewFormProps) {
-  const [reviewer, setReviewer] = useState(readReviewer);
+  const [reviewer, setReviewer] = useState(() => initialReviewer ?? readReviewer());
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
