@@ -14,6 +14,7 @@ Architecture
 
     approve(): _pending() --> same_person() [ai/agents/guards.py] --> _claim("approved")
                  --> execute() --> repo.add_review() --> repo.review_precedent("approved")
+                 --> on_ticket(record)   a filed ticket: FixService.ticket_filed() [fixes/]
                  (execute() raises: repo.set_review_status("pending"), re-raise)
     reject():  _pending() --> outcome_problems() --> _claim("rejected")
                  --> repo.add_review(label) --> repo.review_precedent("corrected")
@@ -27,7 +28,9 @@ Architecture
 """
 
 import json
+import logging
 import uuid
+from collections.abc import Awaitable, Callable
 
 from kangaroo.ai.agents.guards import same_person
 from kangaroo.ai.tools.actions import build_action_tool
@@ -39,6 +42,8 @@ from kangaroo.models.case import Case
 from kangaroo.models.decision import Operation, ProposedAction, ReviewStatus, Verdict
 from kangaroo.models.golden import normalize_label
 from kangaroo.policy import Policy
+
+logger = logging.getLogger(__name__)
 
 
 class ReviewError(ValueError):
@@ -152,11 +157,17 @@ async def execute(
 
 class ReviewService:
     def __init__(
-        self, repo: Repository, policy: Policy, calendar: CalendarClient | None = None
+        self,
+        repo: Repository,
+        policy: Policy,
+        calendar: CalendarClient | None = None,
+        on_ticket: Callable[[ActionRecord], Awaitable[object]] | None = None,
     ) -> None:
         self.repo = repo
         self.policy = policy
         self.calendar = calendar
+        # Called with each ticket an approval files (the fixer agent's trigger).
+        self.on_ticket = on_ticket
 
     async def _pending(self, evaluation_id: uuid.UUID) -> EvaluationRecord:
         evaluation = await self.repo.get_evaluation(evaluation_id)
@@ -188,7 +199,7 @@ class ReviewService:
 
         try:
             stored = await self.repo.get_case(evaluation.case_id)
-            await execute(
+            record = await execute(
                 self.repo,
                 evaluation_id,
                 evaluation.proposed_action,
@@ -208,6 +219,12 @@ class ReviewService:
             evaluation.rule_ids,
             note or evaluation.rationale,
         )
+
+        if record and record.operation == Operation.FILE_TICKET.value and self.on_ticket:
+            try:
+                await self.on_ticket(record)
+            except Exception:
+                logger.exception("couldn't start the fixer on ticket %d", record.id)
 
         return review
 

@@ -29,19 +29,24 @@ Architecture
         trace        append_trace, list_trace
         reviews      add_review, list_reviews
         precedents   add_/search_/review_/list_precedent(s), delete_seed_precedents
-        actions      add_action, list_actions
+        actions      add_action, list_actions, get_action
+        fix jobs     create_fix_job, update_fix_job, get_fix_job, latest_fix_job,
+                     fail_unfinished_fix_jobs
+        settings     get_setting, put_setting
         lifecycle    close
 """
 
 import uuid
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
 from kangaroo.db.records import (
     ActionRecord,
     CaseSource,
     CaseSummary,
     EvaluationRecord,
+    FixJobChanges,
+    FixJobRecord,
     GoogleConnection,
     ReviewChoice,
     ReviewRecord,
@@ -181,5 +186,28 @@ class Repository(Protocol):
     async def save_google_connection(self, connection: GoogleConnection) -> None: ...
 
     async def delete_google_connection(self) -> None: ...
+    async def get_action(self, action_id: int) -> ActionRecord | None: ...
+
+    async def create_fix_job(self, action_id: int, repo: str, message: str) -> FixJobRecord:
+        """A new job for the ticket, queued."""
+        ...
+
+    async def update_fix_job(self, job_id: int, changes: FixJobChanges) -> None: ...
+
+    async def get_fix_job(self, job_id: int) -> FixJobRecord | None: ...
+
+    async def latest_fix_job(self, action_id: int) -> FixJobRecord | None:
+        """The ticket's newest job: the one its status shows."""
+        ...
+
+    async def fail_unfinished_fix_jobs(self, message: str) -> int:
+        """Mark every job that isn't finished as failed (after a restart); how many."""
+        ...
+
+    async def get_setting(self, key: str) -> dict[str, Any] | None: ...
+
+    async def put_setting(self, key: str, value: dict[str, Any] | None, updated_by: str) -> None:
+        """Save a setting, or delete it when `value` is None."""
+        ...
 
     async def close(self) -> None: ...

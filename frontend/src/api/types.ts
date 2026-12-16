@@ -167,9 +167,19 @@ export interface Rule {
   text: string;
 }
 
+/** One row of the policy's tier table. */
+export interface TierInfo {
+  id: string;
+  name: string;
+  evidence: string;
+  default_action: string;
+  approval: string;
+}
+
 export interface PolicyView {
   version: string;
   rules: Rule[];
+  tiers: TierInfo[];
   markdown: string;
   /** Model ID per agent role the server is running with now. */
   models: { [role: string]: string };
@@ -210,6 +220,8 @@ export interface Approvers {
 /** A ticket filed during a blank-board meeting. */
 export interface BoardTicket {
   id: string;
+  /** The filed action behind the ticket; the fixer agent's status is keyed by it. */
+  action_id: number;
   title: string;
   description: string;
   status: string;
@@ -231,6 +243,7 @@ export type MeetingEvent = (
       data: { scan: number; first_segment: string; last_segment: string; lines: number };
     }
   | { seq: number; kind: "scanned"; data: { scan: number; found: number; error: string } }
+  | { seq: number; kind: "reviewing"; data: { [key: string]: never } }
   | { seq: number; kind: "detected"; data: { case_id: string; action: string } }
   | { seq: number; kind: "checking"; data: RunRef }
   | { seq: number; kind: "started"; data: RunRef }
@@ -257,4 +270,48 @@ export type MeetingEvent = (
 export interface VoiceSession {
   signed_url: string;
   dynamic_variables: { [name: string]: string };
+}
+
+/** Where the fixer agent is with a ticket. needs_info, skipped, pr_opened and failed are final. */
+export type FixStatus =
+  | "queued"
+  | "triaging"
+  | "needs_info"
+  | "skipped"
+  | "starting_sandbox"
+  | "cloning"
+  | "investigating"
+  | "testing"
+  | "opening_pr"
+  | "pr_opened"
+  | "failed";
+
+/** One attempt by the fixer agent at a filed ticket. */
+export interface FixJob {
+  id: number;
+  action_id: number;
+  status: FixStatus;
+  /** What the agent is doing now, or why it stopped. */
+  message: string;
+  repo: string;
+  goal: string;
+  branch: string | null;
+  pr_url: string | null;
+  pr_number: number | null;
+  test_command: string | null;
+  test_exit_code: number | null;
+  test_output: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The repository every ticket fix opens its PR against (shared by all users). */
+export interface RepoSettings {
+  repo: string | null;
+  base_branch: string | null;
+  updated_by: string;
+  /** Server settings ticket fixes still need, e.g. GITHUB_APP_ID; empty when ready. */
+  missing: string[];
+  /** Where to install Kangaroo's GitHub App on a repo; null without GITHUB_APP_SLUG. */
+  install_url: string | null;
 }

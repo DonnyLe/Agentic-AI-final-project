@@ -6,7 +6,7 @@ import type { Rule } from "@/api/types.ts";
 import { Notice } from "@/components/Notice.tsx";
 import { ProposedActionCard } from "@/components/review/ProposedActionCard.tsx";
 import { ReviewForm } from "@/components/review/ReviewForm.tsx";
-import { readReviewer } from "@/components/review/reviewer.ts";
+import { readSessionName } from "@/lib/session.ts";
 import { someoneCanDecide, suggestedDecider, whoMayDecide } from "@/screens/meeting/approvers.ts";
 import { DecidedSummary } from "@/screens/meeting/components/DecidedSummary.tsx";
 import { VoiceControls } from "@/screens/meeting/components/VoiceControls.tsx";
@@ -43,7 +43,7 @@ export function PromptCard({ item, rules, onDecided }: PromptCardProps) {
 
   // Start the name boxes with someone who may decide, not just whoever last used this browser.
   const suggested = approvers.data
-    ? suggestedDecider(approvers.data, people, readReviewer())
+    ? suggestedDecider(approvers.data, people, readSessionName())
     : undefined;
 
   if (evaluation.review_status !== "pending") {

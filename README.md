@@ -32,6 +32,8 @@ and later similar cases retrieve that decision.
 7. The runner saves the decision as a precedent. T1 notes and refusal logs run at once;
    everything else waits in the review queue. Only code calls the write tool
    (`perform_action`): automatically for those two, otherwise after a reviewer approves.
+8. A filed ticket goes to the **fixer agent** (see [Ticket fixes](#ticket-fixes)), which
+   opens a draft PR on the configured repository when the ticket is clear enough.
 
 A proposer can't approve their own action. A reviewer who rejects picks the correct
 outcome (`none` or a tier and its rules) and gives a reason; the original action doesn't
@@ -48,7 +50,7 @@ token can name any user.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/) 0.12+
 - [Bun](https://bun.sh/) 1.4+ and Node 22.18+
 - Docker (for the local Postgres)
-- An [OpenRouter](https://openrouter.ai/keys) API key (free models work)
+- An LLM API key: [OpenRouter](https://openrouter.ai/keys) (free models work), [xAI Grok](https://console.x.ai/) (`XAI_API_KEY` or `GROK_API_KEY`), or OpenAI — the app detects which is set
 - A Cloudflare account ID and an API token with Workers AI access (precedent embeddings)
 
 ## Setup
@@ -59,7 +61,7 @@ docker compose up -d
 
 # Backend
 cd app
-cp .env.example .env        # fill in OPENROUTER_API_KEY and CLOUDFLARE_*; DATABASE_URL points at local Postgres
+cp .env.example .env        # fill in an LLM key (OPENROUTER_API_KEY, XAI_API_KEY, or OPENAI_API_KEY) and CLOUDFLARE_*; DATABASE_URL points at local Postgres
 uv sync
 uv run alembic upgrade head
 uv run python -m kangaroo.seed   # corpus, golden labels, seed precedents
@@ -205,6 +207,102 @@ consent screen as External, in Testing, with each teammate added as a test user 
 application with the redirect URI `http://localhost:5173/api/google/callback` (and the deployed
 URL's `/api/google/callback`); then fill in the `GOOGLE_*` settings and `KANGAROO_SECRET_KEY` in
 `app/.env` and run `uv run alembic upgrade head`.
+## Ticket fixes
+
+When a ticket is filed (an approved `file_ticket`, from the review queue or a meeting), a
+fixer agent can pick it up, fix it in a sandbox and open a **draft PR**. The ticket shows
+its status on the meeting board and in the run's results, and updates while the agent works:
+`queued → triaging → starting_sandbox → cloning → investigating → testing → opening_pr →
+pr_opened`, or it stops at `needs_info`, `skipped` or `failed` with the reason.
+
+1. **Repository.** Install Kangaroo's GitHub App on the repo (see below). Then click your
+   name at the bottom of the sidebar and set **Repository for ticket fixes**: `owner/name`
+   or its GitHub URL, and optionally a base branch. The field suggests the repos the app is
+   installed on, and it's one setting shared by everyone. Before saving, the server checks
+   the app is installed there and may push branches and open PRs.
+2. **Clarity check.** Tickets the action agent marked "needs info" (R2.1) stop right away.
+   Otherwise one model call (`KANGAROO_MODEL_FIXER`) decides whether the goal of the change
+   is reasonably clear. "Totals round down instead of to the nearest cent" goes ahead, while
+   "checkout is broken" stops at `needs_info` with a question for the reporter, and no
+   sandbox starts. **Run anyway** (or **Try again** after a failure) skips the check.
+3. **Sandbox.** A Daytona sandbox (or Docker with `KANGAROO_SANDBOX=docker`), set up like the
+   course's DADA3 sandboxes but with a network, so it can clone and install dependencies. A
+   Daytona sandbox may only reach `KANGAROO_SANDBOX_DOMAINS` (GitHub and the package
+   registries by default). Daytona Tier 1 and 2 plans lock the network and refuse that list,
+   so Kangaroo creates the sandbox without it; those plans still reach GitHub and the package
+   registries. It is deleted when the job ends, even if the job fails, and a
+   time limit backs that up.
+4. **Fixer.** A deepagents deep agent whose backend is the sandbox: its file tools and
+   `execute` run only in there. It reproduces the problem, makes a small change, adds a
+   test and ends with `submit_fix` (a summary and a test command) or `give_up`.
+5. **Draft PR.** The server reruns the agent's test command on the final tree. It then
+   commits the changed files through GitHub's API on a `kangaroo/tck-<id>-fix-<job>` branch
+   and opens a draft PR. The PR body has the summary, the ticket, and the test command with
+   its output; failing tests are disclosed (R4.4). Kangaroo never merges.
+
+### Demo: a replayed meeting that gets a bug fixed
+
+[`data/demos/cart-rounding-meeting.json`](data/demos/cart-rounding-meeting.json) is a recorded
+bug triage about [kangaroo-fix-test](https://github.com/josh-torre/kangaroo-fix-test), whose
+`cart.total()` truncates to the cent instead of rounding (a $0.29 item totals $0.28). It is
+not in the corpus, so the evaluation numbers don't change. To load it as a custom case:
+
+```bash
+curl -X POST localhost:8000/api/cases -H 'Content-Type: application/json' \
+  -H "X-Access-Token: $KANGAROO_ACCESS_TOKEN" -d @data/demos/cart-rounding-meeting.json
+```
+
+1. Set **Repository for ticket fixes** to `josh-torre/kangaroo-fix-test`.
+2. In the **Meeting room**, choose **Replay a recording** and pick the new `C-…` case
+   (`bug triage · File a defect ticket: Component: checkout…`).
+3. Kangaroo catches Maya's request to file the ticket and checks it as T2. Approve it as
+   **Priya Nair** or **Marcus Bell** (Maya proposed it, so she can't approve it).
+4. The ticket clears triage, since it gives expected and actual behavior and a repro. The
+   fixer then opens a draft PR that rounds `total()` to the nearest cent and adds a test.
+
+### GitHub access: a GitHub App, no personal token
+
+Kangaroo uses its own GitHub App rather than a person's token. The server holds only the
+app's ID and private key. For each step it asks GitHub for an **installation token** that
+lasts one hour, covers only the configured repo, and has only the permissions that step
+needs:
+
+- **Clone:** `contents: read`. This token only enters the sandbox inside the one clone
+  command, sent as an HTTP header, so it's never written to disk. It can't push anything.
+- **Push and PR:** `contents: write` and `pull_requests: write`. This token is requested
+  after the sandbox is deleted and only used from the server, through GitHub's API. Nothing
+  the agent left in the sandbox (a git hook, a changed remote) ever sees it.
+
+The app can only reach repos where someone installed it, and uninstalling it cuts off
+access at once. PRs show up as `<app-name>[bot]`.
+
+**Set up the app once:**
+
+1. On GitHub, go to **Settings → Developer settings → GitHub Apps → New GitHub App** (under
+   an organization's settings if the repos belong to one). Give it a name, which also sets
+   the URL name ("slug") in `github.com/apps/<slug>`, and any homepage URL.
+2. Under **Webhook**, untick **Active**: Kangaroo doesn't listen for events.
+3. Under **Repository permissions**, set **Contents: Read and write** and **Pull requests:
+   Read and write**. Metadata becomes read-only on its own. Leave everything else at No
+   access.
+4. Create the app. Note its **App ID**, then under **Private keys** choose **Generate a
+   private key**, which downloads a `.pem` file.
+5. Choose **Install App**, then install it on the repos tickets should be fixed in ("Only
+   select repositories" is the safer choice).
+6. Set `GITHUB_APP_ID` and either `GITHUB_APP_PRIVATE_KEY_FILE` (the path to the `.pem`,
+   e.g. a Render secret file at `/etc/secrets/github-app.pem`) or `GITHUB_APP_PRIVATE_KEY`
+   (its contents; `\n` escapes are fine on one line). `GITHUB_APP_SLUG` is optional and
+   adds an "Install on GitHub" link to the profile panel.
+
+Keep the `.pem` out of the repo. To rotate it, generate a new key on the app's page, deploy
+it, then delete the old one.
+
+Also set `DAYTONA_API_KEY`. Without these settings, filed tickets show `skipped` with what's
+missing.
+Each fix makes many model calls and shares the per-minute rate limit with case runs. Pick a
+strong coding model for `KANGAROO_MODEL_FIXER`: small free models often give up or run out
+of steps. One job runs at a time (`KANGAROO_MAX_CONCURRENT_FIXES`), for at most
+`KANGAROO_FIX_TIMEOUT_MINUTES`. A job that a server restart interrupts is marked `failed`.
 
 ## Tests and checks
 

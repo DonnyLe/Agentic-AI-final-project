@@ -16,6 +16,8 @@ Architecture
           |       claim_review --> set_review_status()   (only while still "pending")
           |       list_cases --> _latest_label()          (label of newest completed run)
           |
+          +--> self.fix_jobs / settings      (fix jobs, shared settings)
+          |
           +--> self.precedents: list[StoredPrecedent]
                   search_precedents --> StoredPrecedent.visible_to() + _cosine() --> top N
                   list_precedents   --> StoredPrecedent.visible_to()   (newest first)
@@ -27,12 +29,16 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from kangaroo.db.records import (
+    FINAL_FIX_STATUSES,
     ActionRecord,
     CaseSource,
     CaseSummary,
     EvaluationRecord,
+    FixJobChanges,
+    FixJobRecord,
     GoogleConnection,
     ReviewChoice,
     ReviewRecord,
@@ -69,6 +75,8 @@ class InMemoryRepository:
         self.precedents: list[StoredPrecedent] = []
         self.actions: list[ActionRecord] = []
         self.google: GoogleConnection | None = None
+        self.fix_jobs: list[FixJobRecord] = []
+        self.settings: dict[str, dict[str, Any]] = {}
 
     async def upsert_cases(self, cases: list[Case], source: CaseSource) -> None:
         for case in cases:
@@ -294,6 +302,60 @@ class InMemoryRepository:
 
     async def delete_google_connection(self) -> None:
         self.google = None
+
+    async def get_action(self, action_id: int) -> ActionRecord | None:
+        return next((a for a in self.actions if a.id == action_id), None)
+
+    async def create_fix_job(self, action_id: int, repo: str, message: str) -> FixJobRecord:
+        now = datetime.now(UTC)
+        job = FixJobRecord(
+            id=len(self.fix_jobs) + 1,
+            action_id=action_id,
+            status="queued",
+            message=message,
+            repo=repo,
+            goal="",
+            branch=None,
+            pr_url=None,
+            pr_number=None,
+            test_command=None,
+            test_exit_code=None,
+            test_output=None,
+            created_at=now,
+            updated_at=now,
+        )
+        self.fix_jobs.append(job)
+
+        return job
+
+    async def update_fix_job(self, job_id: int, changes: FixJobChanges) -> None:
+        index = next(i for i, job in enumerate(self.fix_jobs) if job.id == job_id)
+        self.fix_jobs[index] = self.fix_jobs[index].model_copy(
+            update={**changes.fields(), "updated_at": datetime.now(UTC)}
+        )
+
+    async def get_fix_job(self, job_id: int) -> FixJobRecord | None:
+        return next((job for job in self.fix_jobs if job.id == job_id), None)
+
+    async def latest_fix_job(self, action_id: int) -> FixJobRecord | None:
+        return next((job for job in reversed(self.fix_jobs) if job.action_id == action_id), None)
+
+    async def fail_unfinished_fix_jobs(self, message: str) -> int:
+        unfinished = [job.id for job in self.fix_jobs if job.status not in FINAL_FIX_STATUSES]
+
+        for job_id in unfinished:
+            await self.update_fix_job(job_id, FixJobChanges(status="failed", message=message))
+
+        return len(unfinished)
+
+    async def get_setting(self, key: str) -> dict[str, Any] | None:
+        return self.settings.get(key)
+
+    async def put_setting(self, key: str, value: dict[str, Any] | None, updated_by: str) -> None:
+        if value is None:
+            self.settings.pop(key, None)
+        else:
+            self.settings[key] = value
 
     async def close(self) -> None:
         return None

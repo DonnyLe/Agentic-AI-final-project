@@ -36,7 +36,7 @@ from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ValidationError
 
-from kangaroo.config import Role, Settings
+from kangaroo.config import RUN_ROLES, Role, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -52,14 +52,30 @@ class ModelProvider(Protocol):
 
 
 class OpenAICompatibleModels:
-    """ChatOpenAI clients for any OpenAI-compatible endpoint (OpenRouter by default).
+    """ChatOpenAI clients for any OpenAI-compatible endpoint.
 
-    All roles share one rate limiter, because free tiers limit requests per key.
-    The OpenAI client itself retries 429s and 5xx with backoff.
+    Provider is auto-detected from the available API key (OpenRouter, xAI/Grok, or
+    OpenAI) unless LLM_BASE_URL is set explicitly. All roles share one rate limiter,
+    because free tiers limit requests per key. The OpenAI client itself retries 429s
+    and 5xx with backoff.
     """
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        base_url = settings.effective_llm_base_url
+        api_key = settings.llm_api_key
+        if not api_key.get_secret_value().strip():
+            logger.warning(
+                "No LLM API key set (OPENROUTER_API_KEY, XAI_API_KEY/GROK_API_KEY, "
+                "or OPENAI_API_KEY); chat calls will fail"
+            )
+        else:
+            logger.info(
+                "LLM provider=%s base_url=%s default_model=%s",
+                settings.llm_provider,
+                base_url,
+                settings.model_for(Role.INTAKE),
+            )
         limiter = InMemoryRateLimiter(
             requests_per_second=settings.llm_requests_per_minute / 60,
             check_every_n_seconds=0.1,
@@ -68,8 +84,8 @@ class OpenAICompatibleModels:
         self._clients = {
             role: ChatOpenAI(
                 model=settings.model_for(role),
-                base_url=settings.llm_base_url,
-                api_key=settings.openrouter_api_key,
+                base_url=base_url,
+                api_key=api_key,
                 temperature=0,
                 reasoning_effort=settings.llm_reasoning_effort.strip() or None,
                 timeout=90,
@@ -80,7 +96,8 @@ class OpenAICompatibleModels:
         }
 
     def model_names(self) -> dict[str, str]:
-        return {role.value: self.settings.model_for(role) for role in Role}
+        """The models a case run uses (the fixer isn't one of them)."""
+        return {role.value: self.settings.model_for(role) for role in RUN_ROLES}
 
     def for_role(self, role: Role) -> BaseChatModel:
         return self._clients[role]

@@ -1,5 +1,5 @@
 import { type Participant, type Role, ROLES } from "@/api/types.ts";
-import { readReviewer } from "@/components/review/reviewer.ts";
+import { readSessionName } from "@/lib/session.ts";
 
 const PEOPLE_KEY = "kangaroo.people";
 const AUTO_KEY = "kangaroo.autoAsk";
@@ -16,7 +16,7 @@ export function readPeople(): Participant[] {
     return name && isRole(role) ? [{ name, role, owns, email }] : [];
   });
 
-  const me = readReviewer();
+  const me = readSessionName();
 
   return saved.length > 0 ? saved : me ? [{ name: me, role: "engineer", owns: "", email: "" }] : [];
 }

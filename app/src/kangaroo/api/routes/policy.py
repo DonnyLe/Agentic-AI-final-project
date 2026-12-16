@@ -13,6 +13,7 @@ async def policy(svc: ServicesDep) -> PolicyView:
     return PolicyView(
         version=svc.policy.version,
         rules=list(svc.policy.rules.values()),
+        tiers=list(svc.policy.tiers.values()),
         markdown=svc.policy.text,
         models=svc.runs.model_names,
     )

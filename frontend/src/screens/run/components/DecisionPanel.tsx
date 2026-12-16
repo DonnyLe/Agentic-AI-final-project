@@ -18,7 +18,7 @@ interface DecisionPanelProps {
 /** The decision once there is one, the error if the run failed, and a placeholder until then. */
 export function DecisionPanel({ evaluation, running, ...rest }: DecisionPanelProps) {
   return (
-    <div className="relative flex min-h-full flex-col overflow-hidden rounded-xl border border-line bg-white">
+    <div className="relative flex min-h-[440px] shrink-0 grow flex-col overflow-hidden rounded-xl border border-line bg-white">
       <AnimatePresence mode="wait">
         {evaluation?.status === "completed" && evaluation.label ? (
           <DecisionCard key="decision" evaluation={evaluation} label={evaluation.label} {...rest} />

@@ -22,12 +22,12 @@ class Answer(BaseModel):
     confidence: Literal["low", "medium", "high"]
 
 
-async def test_openrouter_structured_output() -> None:
+async def test_llm_structured_output() -> None:
     settings = get_settings()
     model = ChatOpenAI(
         model=settings.model_for(Role.ADJUDICATOR),
-        base_url=settings.llm_base_url,
-        api_key=settings.openrouter_api_key,
+        base_url=settings.effective_llm_base_url,
+        api_key=settings.llm_api_key,
         temperature=0,
     )
     structured = model.with_structured_output(Answer, method="function_calling")

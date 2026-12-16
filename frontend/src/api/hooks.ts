@@ -112,6 +112,7 @@ const MEETING_EVENTS: MeetingEvent["kind"][] = [
   "segment",
   "scanning",
   "scanned",
+  "reviewing",
   "detected",
   "checking",
   "started",

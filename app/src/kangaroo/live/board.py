@@ -8,7 +8,7 @@ Architecture
        +--> blank_case() --> live_fields()       start_live() with no evidence case
        +--> live_fields()                        _as_live(): a stored case, held today
        +--> filed_tickets() --> filed_ticket()   board(): FILE_TICKET ActionRecords -> Ticket
-       +--> board_evidence()                     _save_case() on the blank board
+       +--> board_evidence()                     _case_for_action() on the blank board
                |
                +--> roster_of() --> source.speaker_id()   (declared + heard people)
                +--> words() [ai/tools/evidence.py]   keyword overlap with tickets
@@ -78,6 +78,8 @@ def blank_case(meeting_id: str, timezone: str | None = None) -> StoredCase:
 
 class Ticket(BaseModel):
     id: str
+    # The FILE_TICKET ActionRecord behind it: what the fixer agent's status is keyed by.
+    action_id: int
     title: str
     description: str
     status: str = "open"
@@ -87,6 +89,7 @@ class Ticket(BaseModel):
 def filed_ticket(record: ActionRecord) -> Ticket:
     return Ticket(
         id=f"TCK-{record.id}",
+        action_id=record.id,
         title=record.title,
         description=record.body,
         filed_by_approval_of=record.authorized_by,

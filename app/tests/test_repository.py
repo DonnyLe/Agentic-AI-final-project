@@ -15,10 +15,13 @@ from kangaroo.config import get_settings
 from kangaroo.data import load_cases
 from kangaroo.db.memory import InMemoryRepository
 from kangaroo.db.postgres import PostgresRepository, make_engine
+from kangaroo.db.records import FixJobChanges
 from kangaroo.db.repository import Repository
 from kangaroo.db.tables import (
+    AppSettingRow,
     CaseRow,
     EvaluationRow,
+    FixJobRow,
     GoldenLabelRow,
     PrecedentRow,
     ReviewerDecisionRow,
@@ -59,6 +62,12 @@ async def contract_repo(request: pytest.FixtureRequest) -> AsyncIterator[Reposit
         await conn.execute(
             delete(ReviewerDecisionRow).where(ReviewerDecisionRow.evaluation_id.in_(eval_ids))
         )
+        test_actions = SimulatedActionRow.__table__.select().with_only_columns(
+            SimulatedActionRow.id
+        )
+        test_actions = test_actions.where(SimulatedActionRow.evaluation_id.in_(eval_ids))
+        await conn.execute(delete(FixJobRow).where(FixJobRow.action_id.in_(test_actions)))
+        await conn.execute(delete(AppSettingRow).where(AppSettingRow.key.like("TEST-%")))
         await conn.execute(
             delete(SimulatedActionRow).where(SimulatedActionRow.evaluation_id.in_(eval_ids))
         )
@@ -280,6 +289,40 @@ async def test_simulated_actions(contract_repo: Repository) -> None:
 
     assert await contract_repo.list_actions(evaluation_id) == [action]
     assert action.authorized_by == "Priya Nair"
+
+
+async def test_fix_jobs_and_settings(contract_repo: Repository) -> None:
+    case = make_case()
+    evaluation_id = uuid.uuid4()
+    await contract_repo.upsert_cases([case], source="corpus")
+    await contract_repo.create_evaluation(evaluation_id, case.id, {}, "1.3", golden_label=None)
+    ticket = await contract_repo.add_action(evaluation_id, "file_ticket", "T", "B", "Priya Nair")
+
+    first = await contract_repo.create_fix_job(ticket.id, "acme/shop", "Waiting.")
+    await contract_repo.update_fix_job(
+        first.id, FixJobChanges(status="pr_opened", pr_number=7, pr_url="https://x/7")
+    )
+    second = await contract_repo.create_fix_job(ticket.id, "acme/shop", "Waiting.")
+    marked = await contract_repo.fail_unfinished_fix_jobs("restarted")
+    done = await contract_repo.get_fix_job(first.id)
+    latest = await contract_repo.latest_fix_job(ticket.id)
+
+    assert await contract_repo.get_action(ticket.id) == ticket
+    assert first.status == "queued"
+    assert done is not None
+    assert (done.status, done.pr_number, done.message) == ("pr_opened", 7, "Waiting.")
+    assert marked >= 1
+    assert latest is not None
+    assert (latest.id, latest.status, latest.message) == (second.id, "failed", "restarted")
+
+    key = f"TEST-{uuid.uuid4().hex[:8]}"
+    await contract_repo.put_setting(key, {"repo": "acme/shop"}, "dana")
+    await contract_repo.put_setting(key, {"repo": "acme/web"}, "ben")
+    saved = await contract_repo.get_setting(key)
+    await contract_repo.put_setting(key, None, "ben")
+
+    assert saved == {"repo": "acme/web"}
+    assert await contract_repo.get_setting(key) is None
 
 
 async def test_custom_case_ids(repo: InMemoryRepository) -> None:

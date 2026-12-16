@@ -57,18 +57,21 @@ export function DecisionCard({
       )}
       <ProposedActionCard evaluation={evaluation} />
       <p className="mt-4 text-[13px] leading-relaxed text-ink-2">{evaluation.rationale}</p>
+      {evaluation.review_status === "pending" && (
+        <div className="mt-5 border-y border-line py-4">
+          <p className="mb-2 text-sm font-medium">Decision needed</p>
+          <ReviewForm evaluation={evaluation} rules={rules} onSaved={onReviewed} />
+        </div>
+      )}
       <RulesList ids={evaluation.rule_ids} rules={byId} />
       <EvidenceList
         findings={allFindings(trace)}
         refs={[...evaluation.cited_segment_ids, ...evaluation.evidence_refs]}
       />
-      <PastDecisions precedents={evaluation.precedents} />
       <FlagList flags={evaluation.flags} />
-      <div className="mt-auto border-t border-line pt-4">
+      <div className="mt-5 border-t border-line pt-4">
         <ReviewHistory reviews={reviews} actions={actions} />
-        {evaluation.review_status === "pending" ? (
-          <ReviewForm evaluation={evaluation} rules={rules} onSaved={onReviewed} />
-        ) : (
+        {evaluation.review_status !== "pending" && (
           <p className="text-xs text-ink-3">
             {evaluation.review_status === "not_required"
               ? "Closed without a reviewer: T1 notes and refusal logs need no approval."
@@ -76,6 +79,7 @@ export function DecisionCard({
           </p>
         )}
       </div>
+      <PastDecisions precedents={evaluation.precedents} />
     </motion.div>
   );
 }

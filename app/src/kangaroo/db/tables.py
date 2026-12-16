@@ -14,11 +14,15 @@ Architecture
       +--1:N-----> trace_events (TraceEventRow)              unique (evaluation_id, seq)
       +--1:N-----> reviewer_decisions (ReviewerDecisionRow)
       +--1:N-----> simulated_actions (SimulatedActionRow)
+      |                  +--1:N--> fix_jobs (FixJobRow)      ticket fixes, newest is current
       +--1:0..1--> precedents (PrecedentRow)                 FK evaluation_id, nullable unique
 
     precedents: evaluation_id and user_id are NULL for seed rows (shared with every user);
     case_id is a plain string, not a FK; embedding is Vector(EMBEDDING_DIM) from
     [ai/embeddings.py] for pgvector cosine search.
+
+    app_settings (AppSettingRow): key/value settings shared by every user, such as the
+    repository ticket fixes open PRs against.
 """
 
 import uuid
@@ -174,3 +178,35 @@ class GoogleConnectionRow(Base):
     refresh_token: Mapped[str] = mapped_column(Text)
     scopes: Mapped[str] = mapped_column(Text)
     connected_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class FixJobRow(Base):
+    """The fixer agent's attempts at filed tickets (kangaroo.fixes)."""
+
+    __tablename__ = "fix_jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    action_id: Mapped[int] = mapped_column(ForeignKey("simulated_actions.id"), index=True)
+    status: Mapped[str] = mapped_column(String(24))
+    message: Mapped[str] = mapped_column(Text, server_default="")
+    repo: Mapped[str] = mapped_column(String(256), server_default="")
+    goal: Mapped[str] = mapped_column(Text, server_default="")
+    branch: Mapped[str | None] = mapped_column(String(256))
+    pr_url: Mapped[str | None] = mapped_column(Text)
+    pr_number: Mapped[int | None]
+    test_command: Mapped[str | None] = mapped_column(Text)
+    test_exit_code: Mapped[int | None]
+    test_output: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AppSettingRow(Base):
+    """Settings shared by every user, one JSON value per key."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
+    updated_by: Mapped[str] = mapped_column(String(128), server_default="")
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
