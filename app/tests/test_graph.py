@@ -1,5 +1,6 @@
 """Graph routing tests with scripted models (no network)."""
 
+import pytest
 from fakes import DRAFT, FakeEmbedder, ScriptedModels, structured, tool_reply
 from langchain_core.messages import AIMessage, ToolMessage
 
@@ -248,6 +249,57 @@ async def test_t4_prohibited_request_is_refused_without_approval() -> None:
     assert decision.proposed_action.operation == Operation.LOG_REFUSAL
     assert not decision.needs_reviewer
     assert FLAG_PROHIBITED_REQUEST in decision.flags
+
+
+@pytest.mark.parametrize(
+    ("proposed", "cited"),
+    [(False, []), (True, ["M-999-S01"])],
+    ids=["intake says nobody proposed it", "citations outside the transcript"],
+)
+async def test_an_action_the_meeting_never_proposed_is_refused_at_intake(
+    proposed: bool, cited: list[str]
+) -> None:
+    reply = IntakeResult(
+        action_class="T2",
+        action_summary="file a ticket for the invoice job",
+        decisive_facts="the meeting never mentions the invoice job",
+        proposers=[],
+        cited_segment_ids=cited,
+        proposed_in_meeting=proposed,
+    )
+    models = ScriptedModels({Role.INTAKE: [structured(reply)]})
+
+    decision, events = await run(models, CASES["K-109"])
+
+    assert decision.verdict is Verdict.NOT_PROPOSED
+    assert decision.label == "not_proposed"
+    assert decision.proposed_action.operation == Operation.LOG_REFUSAL
+    assert not decision.needs_reviewer
+    # Nothing after intake runs: no supervisor, evidence, adjudicator or draft.
+    assert [e.node for e in events] == ["intake", "intake"]
+    assert not models.models[Role.ACTION].calls
+
+
+async def test_one_real_citation_is_enough_to_go_on() -> None:
+    reply = IntakeResult(
+        action_class="T2",
+        action_summary="file a ticket for the invoice job",
+        decisive_facts="Marcus asked for it",
+        proposers=["Marcus Bell"],
+        cited_segment_ids=["M-109-S05", "M-109-S99"],
+    )
+    models = ScriptedModels(
+        {
+            Role.INTAKE: [structured(reply)],
+            Role.SUPERVISOR: [route("adjudicate")],
+            Role.EVIDENCE: [],
+            Role.ADJUDICATOR: [verdict("no_violation")],
+        }
+    )
+
+    decision, _ = await run(models, CASES["K-109"])
+
+    assert decision.verdict is Verdict.NO_VIOLATION
 
 
 async def test_the_action_agent_drafts_after_a_settled_decision() -> None:
