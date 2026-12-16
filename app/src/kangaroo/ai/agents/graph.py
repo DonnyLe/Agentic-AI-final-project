@@ -29,6 +29,7 @@ from kangaroo.ai.agents.state import RunState
 from kangaroo.ai.agents.supervisor import make_escalate, make_supervisor
 from kangaroo.ai.llm import ModelProvider
 from kangaroo.ai.precedents import DEFAULT_USER, PrecedentIndex
+from kangaroo.integrations.google_calendar import CalendarClient
 from kangaroo.models.case import Case
 from kangaroo.models.decision import Decision, Verdict
 from kangaroo.models.precedent import Precedent
@@ -82,12 +83,14 @@ def build_graph(
     policy: Policy,
     precedents: PrecedentIndex,
     max_rounds: int = MAX_EVIDENCE_ROUNDS,
+    calendar: CalendarClient | None = None,
 ) -> CompiledStateGraph:
+    """`calendar` gives live meetings real availability; None keeps every case on its snapshot."""
     graph = StateGraph(RunState)
     graph.add_node("intake", make_intake(models, policy))
     graph.add_node("precedent_search", make_precedent_search(precedents))
     graph.add_node("supervisor", make_supervisor(models, policy, max_rounds))
-    graph.add_node("evidence", make_evidence(models, policy))
+    graph.add_node("evidence", make_evidence(models, policy, calendar))
     graph.add_node("adjudicator", make_adjudicator(models, policy, max_rounds))
     graph.add_node("escalate", make_escalate(policy))
     graph.add_node("action", make_action(models))

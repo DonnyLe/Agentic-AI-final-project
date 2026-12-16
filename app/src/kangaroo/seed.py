@@ -1,4 +1,4 @@
-"""Load the corpus, golden labels and seed precedents into the app database (KANGAROO_ENV picks it).
+"""Seed the app database (KANGAROO_ENV picks it): corpus, demo meetings, labels, precedents.
 
 Cases and labels are upserted. Seed precedents are replaced, so re-running is safe;
 precedents saved by runs and reviewers are kept.
@@ -9,7 +9,12 @@ import logging
 
 from kangaroo.ai.embeddings import CloudflareEmbedder, Embedder
 from kangaroo.config import get_settings, setup_logging
-from kangaroo.data import load_cases, load_golden_labels, load_seed_precedents
+from kangaroo.data import (
+    load_cases,
+    load_demo_meetings,
+    load_golden_labels,
+    load_seed_precedents,
+)
 from kangaroo.db.postgres import PostgresRepository, make_engine
 from kangaroo.db.repository import Repository
 
@@ -37,6 +42,11 @@ async def seed() -> None:
         await repo.upsert_cases(cases, source="corpus")
         await repo.upsert_golden_labels(load_golden_labels())
         logger.info("upserted %d cases and their golden labels", len(cases))
+
+        # Seeded data like the corpus, so it doesn't shift the C-### numbering of meeting cases.
+        demos = load_demo_meetings()
+        await repo.upsert_cases(demos, source="corpus")
+        logger.info("upserted %d demo meetings", len(demos))
 
         embedder = CloudflareEmbedder.from_settings(settings)
 

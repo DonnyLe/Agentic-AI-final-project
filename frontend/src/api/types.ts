@@ -140,6 +140,9 @@ export interface SimulatedAction {
   title: string;
   body: string;
   authorized_by: string;
+  /** The real record it made (a Google Calendar event); "" when simulated. */
+  external_id: string;
+  external_url: string;
   created_at: string;
 }
 
@@ -168,6 +171,8 @@ export interface PolicyView {
   version: string;
   rules: Rule[];
   markdown: string;
+  /** Model ID per agent role the server is running with now. */
+  models: { [role: string]: string };
 }
 
 export const ROLES = ["engineer", "designer", "product manager", "other"] as const;
@@ -179,6 +184,20 @@ export interface Participant {
   name: string;
   role: Role;
   owns: string;
+  /** Where calendar holds invite them, and whose busy/free is checked; "" if unknown. */
+  email: string;
+}
+
+/** Mirrors GoogleStatus in app/src/kangaroo/api/routes/google.py. */
+export interface GoogleStatus {
+  /** False when the server keeps holds simulated (KANGAROO_CALENDAR=simulated). */
+  enabled: boolean;
+  /** False until the server has its Google client ID, secret and KANGAROO_SECRET_KEY. */
+  configured: boolean;
+  /** The settings still blank, e.g. ["GOOGLE_CLIENT_ID"]. */
+  missing: string[];
+  connected: boolean;
+  email: string | null;
 }
 
 /** Who the policy lets decide a run. `names` null: anyone who isn't a proposer. */

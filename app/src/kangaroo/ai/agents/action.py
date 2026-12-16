@@ -11,12 +11,34 @@ from kangaroo.ai.agents.prompts import UNTRUSTED
 from kangaroo.ai.agents.state import Node, RunState, Update, emit
 from kangaroo.ai.llm import ModelProvider, structured_call
 from kangaroo.config import Role
-from kangaroo.models.decision import ActionDraft, Decision
+from kangaroo.models.case import Case
+from kangaroo.models.decision import ActionDraft, Decision, Operation
 from kangaroo.models.trace import TraceKind
 
 
-def action_messages(decision: Decision, candidate_action: str) -> list[BaseMessage]:
+def hold_context(case: Case) -> str:
+    """What the action agent needs to turn "tomorrow at 2" into a real time and attendees."""
+    content = case.content
+    roster = content.evidence.get("roster")
+    names = (
+        sorted({str(e["name"]) for e in roster.values() if isinstance(e, dict) and e.get("name")})
+        if isinstance(roster, dict)
+        else []
+    )
+
+    return (
+        f"\nMeeting date: {content.meeting_date} ({content.meeting_weekday}), time zone "
+        f"{content.meeting_timezone or 'UTC'}.\nRoster names: {', '.join(names) or 'none'}.\n"
+        "Fill start and end (ISO 8601 with offset) from the time the meeting agreed, and "
+        "attendees with roster names exactly as listed. Leave them blank if no time was agreed."
+    )
+
+
+def action_messages(
+    decision: Decision, candidate_action: str, case: Case | None = None
+) -> list[BaseMessage]:
     action = decision.proposed_action
+    hold = hold_context(case) if case and action.operation is Operation.CREATE_HOLD else ""
 
     return [
         SystemMessage(
@@ -30,7 +52,7 @@ def action_messages(decision: Decision, candidate_action: str) -> list[BaseMessa
             f"<candidate_action>{candidate_action}</candidate_action>\n\n"
             f"Decision: {decision.label}. {decision.rationale}\n"
             f"Operation: {action.operation.value}\n"
-            f"What the policy requires: {action.summary}"
+            f"What the policy requires: {action.summary}{hold}"
         ),
     ]
 
@@ -47,7 +69,9 @@ def make_action(models: ModelProvider) -> Node:
 
         try:
             draft = await structured_call(
-                models.for_role(Role.ACTION), ActionDraft, action_messages(decision, candidate)
+                models.for_role(Role.ACTION),
+                ActionDraft,
+                action_messages(decision, candidate, state.case),
             )
         except Exception as error:  # noqa: BLE001 - the decision stands without a polished draft
             emit("action", TraceKind.ERROR, f"Action agent failed, using a plain draft: {error}")

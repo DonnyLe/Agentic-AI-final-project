@@ -17,11 +17,12 @@ from kangaroo.ai.embeddings import CloudflareEmbedder
 from kangaroo.ai.llm import OpenAICompatibleModels
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.api.middlewares.auth import require_token
-from kangaroo.api.routes import cases, meetings, policy, runs, voice
+from kangaroo.api.routes import cases, google, meetings, policy, runs, voice
 from kangaroo.api.schemas import Health
 from kangaroo.api.services import Services
 from kangaroo.config import REPO_DIR, Settings, get_settings, setup_logging
 from kangaroo.db.postgres import PostgresRepository, make_engine
+from kangaroo.integrations.google_calendar import GoogleCalendar
 from kangaroo.live.meetings import MeetingService
 from kangaroo.policy import load_policy
 from kangaroo.review import ReviewService
@@ -42,9 +43,10 @@ def production_services(settings: Settings) -> Services:
         logger.warning("CLOUDFLARE_* not set: runs will decide without precedents")
 
     precedents = PrecedentIndex(embedder, repo, settings.kangaroo_precedent_count)
+    calendar = GoogleCalendar(settings, repo) if settings.kangaroo_calendar == "google" else None
     run_service = RunService(
         repo,
-        build_graph(models, loaded_policy, precedents),
+        build_graph(models, loaded_policy, precedents, calendar=calendar),
         loaded_policy,
         models.model_names(),
         settings.kangaroo_max_concurrent_runs,
@@ -55,8 +57,9 @@ def production_services(settings: Settings) -> Services:
         repo=repo,
         runs=run_service,
         policy=loaded_policy,
-        reviews=ReviewService(repo, loaded_policy),
-        meetings=MeetingService(repo, run_service, models),
+        reviews=ReviewService(repo, loaded_policy, calendar),
+        meetings=MeetingService(repo, run_service, models, live_calendar=calendar is not None),
+        calendar=calendar,
     )
 
 
@@ -66,11 +69,12 @@ def _lifespan(services: Services | None, settings: Settings):
         app.state.services = services or production_services(settings)
         svc = app.state.services
         logger.info(
-            "started: policy %s, models %s, %d concurrent runs, access token %s",
+            "started: policy %s, models %s, %d concurrent runs, access token %s, calendar %s",
             svc.policy.version,
             svc.runs.model_names,
             svc.runs.max_concurrent,
             "on" if app.state.access_token else "off",
+            "google" if svc.calendar else "simulated",
         )
         yield
         logger.info("shutting down, waiting for runs in progress")
@@ -108,6 +112,8 @@ def create_app(
     )
     app.state.access_token = settings.kangaroo_access_token.get_secret_value()
     app.state.voice = VoiceConfig.from_settings(settings)
+    # Pending Google sign-in `state` values (one process; they last ten minutes).
+    app.state.google_states = {}
     _add_docs(app)
 
     @app.get("/api/health", tags=["health"])
@@ -116,8 +122,10 @@ def create_app(
 
     protected = [Depends(require_token)]
 
-    for module in (cases, runs, policy, voice, meetings):
+    for module in (cases, runs, policy, voice, meetings, google):
         app.include_router(module.router, prefix="/api", dependencies=protected)
+
+    app.include_router(google.callback_router, prefix="/api")
 
     _mount_frontend(app, frontend_dist)
 

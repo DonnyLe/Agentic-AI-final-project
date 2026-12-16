@@ -49,6 +49,16 @@ class ActionDraft(BaseModel):
     body: str = Field(
         description="The text to save or publish, already adjusted to what the policy requires."
     )
+    # A calendar hold only; blank for every other operation.
+    start: str = Field(
+        default="",
+        description="create_hold only: start, ISO 8601 with offset (2026-12-16T14:00:00-05:00).",
+    )
+    end: str = Field(default="", description="create_hold only: end, ISO 8601 with offset.")
+    attendees: list[str] = Field(
+        default_factory=list,
+        description="create_hold only: required attendees, by their roster names.",
+    )
 
 
 class ProposedAction(BaseModel):
