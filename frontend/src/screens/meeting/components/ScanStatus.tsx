@@ -29,15 +29,39 @@ function Reading({ scan }: { scan: Extract<Scan, { state: "reading" }> }) {
 }
 
 /** What the action detector is doing with the transcript right now. */
-export function ScanStatus({ scan, ended }: { scan: Scan; ended: boolean }) {
+export function ScanStatus({
+  scan,
+  speechOver,
+  reviewing,
+  ended,
+}: {
+  scan: Scan;
+  /** No more transcript lines are coming; the last pass and the checks may still run. */
+  speechOver: boolean;
+  /** Speech just ended and the final pass hasn't started (see reviewingNow()). */
+  reviewing: boolean;
+  ended: boolean;
+}) {
   if (scan.state === "reading") {
     return <Reading scan={scan} />;
+  }
+
+  // Between the last line and the final pass starting, say so rather than look idle.
+  if (reviewing) {
+    return (
+      <p className="flex items-center gap-2 text-[13px] text-forest" role="status">
+        <Spinner />
+        Meeting ended. Reviewing the transcript…
+      </p>
+    );
   }
 
   if (scan.state === "none") {
     return (
       <p className="text-[13px] text-ink-3">
-        {ended ? "No lines were checked." : "Listening; the first check runs after 3 lines."}
+        {ended || speechOver
+          ? "No lines were checked."
+          : "Listening; the first check runs after 3 lines."}
       </p>
     );
   }
@@ -50,7 +74,7 @@ export function ScanStatus({ scan, ended }: { scan: Scan; ended: boolean }) {
 
   return (
     <p className="text-[13px] text-ink-3">
-      Checked {lastLines(scan.lines)}: {result}.{ended ? "" : " Listening…"}
+      Checked {lastLines(scan.lines)}: {result}.{ended || speechOver ? "" : " Listening…"}
     </p>
   );
 }

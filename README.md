@@ -50,7 +50,7 @@ token can name any user.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/) 0.12+
 - [Bun](https://bun.sh/) 1.4+ and Node 22.18+
 - Docker (for the local Postgres)
-- An [OpenRouter](https://openrouter.ai/keys) API key (free models work)
+- An LLM API key: [OpenRouter](https://openrouter.ai/keys) (free models work), [xAI Grok](https://console.x.ai/) (`XAI_API_KEY` or `GROK_API_KEY`), or OpenAI — the app detects which is set
 - A Cloudflare account ID and an API token with Workers AI access (precedent embeddings)
 
 ## Setup
@@ -61,7 +61,7 @@ docker compose up -d
 
 # Backend
 cd app
-cp .env.example .env        # fill in OPENROUTER_API_KEY and CLOUDFLARE_*; DATABASE_URL points at local Postgres
+cp .env.example .env        # fill in an LLM key (OPENROUTER_API_KEY, XAI_API_KEY, or OPENAI_API_KEY) and CLOUDFLARE_*; DATABASE_URL points at local Postgres
 uv sync
 uv run alembic upgrade head
 uv run python -m kangaroo.seed   # corpus, golden labels, seed precedents

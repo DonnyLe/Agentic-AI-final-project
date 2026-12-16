@@ -9,7 +9,7 @@ Architecture
       +--> app.state.access_token, app.state.voice = VoiceConfig.from_settings() [voice.py]
       +--> _add_docs()          GET /docs  (Scalar API reference)
       +--> health()             GET /api/health
-      +--> include_router()     cases, runs, policy, voice, meetings  [api/routes/*]
+      +--> include_router()     cases, runs, policy, voice, meetings, google, fixes  [api/routes/*]
       |                         under /api, each guarded by require_token() [api/middlewares]
       +--> _mount_frontend()    /assets + GET /{path} spa() --> frontend/dist/index.html
 
@@ -21,10 +21,14 @@ Architecture
           +--> CloudflareEmbedder.from_settings()   [ai/embeddings.py] (None: no precedents)
           +--> PrecedentIndex(embedder, repo)       [ai/precedents.py]
           +--> RunService(repo, build_graph(models, policy, precedents), ...)  [ai/agents]
-          +--> ReviewService(repo, policy)          [review.py]
+          +--> FixService(repo, models, settings)   [fixes/service.py]
+          +--> GoogleCalendar(settings, repo)       [integrations/] (KANGAROO_CALENDAR=google)
+          +--> ReviewService(repo, policy, calendar, on_ticket=fixes.ticket_filed)  [review.py]
           +--> MeetingService(repo, runs, models)   [live/meetings.py]
           +--> Services(...)                        [api/services.py]
-    lifespan() shutdown: meetings.shutdown() --> runs.wait_all() --> repo.close()
+    lifespan() startup also: fixes.recover() (jobs a restart cut off --> failed)
+    lifespan() shutdown: meetings.shutdown() --> fixes.shutdown() --> runs.wait_all()
+                         --> repo.close()
 """
 
 import logging
@@ -93,9 +97,7 @@ def production_services(settings: Settings) -> Services:
         repo=repo,
         runs=run_service,
         policy=loaded_policy,
-        reviews=ReviewService(
-            repo, loaded_policy, calendar, on_ticket=fix_service.ticket_filed
-        ),
+        reviews=ReviewService(repo, loaded_policy, calendar, on_ticket=fix_service.ticket_filed),
         meetings=MeetingService(repo, run_service, models, live_calendar=calendar is not None),
         calendar=calendar,
         fixes=fix_service,

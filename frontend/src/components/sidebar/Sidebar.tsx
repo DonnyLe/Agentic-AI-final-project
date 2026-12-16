@@ -2,6 +2,7 @@ import type { AgentActivity } from "@/agentActivity.ts";
 import { Logo } from "@/components/Logo.tsx";
 import { AgentPanel } from "@/components/sidebar/components/AgentPanel.tsx";
 import { NavLinks } from "@/components/sidebar/components/NavLinks.tsx";
+import { SessionButton } from "@/components/sidebar/components/SessionButton.tsx";
 import { SetupInfo } from "@/components/sidebar/components/SetupInfo.tsx";
 import { href, type Route } from "@/route.ts";
 
@@ -32,6 +33,9 @@ export function Sidebar({
       <div className="mt-auto space-y-3">
         <AgentPanel activity={activity} />
         <SetupInfo model={model} policyVersion={policyVersion} />
+        <div className="border-t border-line pt-3">
+          <SessionButton />
+        </div>
       </div>
     </aside>
   );

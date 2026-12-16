@@ -3,7 +3,7 @@
 Architecture
 ------------
     Starting and feeding a meeting  ([api/routes/meetings.py] calls these)
-       start_replay()  ReplaySource over a stored case's transcript
+       start_replay()  ReplaySource over a stored case's transcript, plus its seed_action
        start_live()    QueueSource on blank_case() or _as_live(stored case)
            both --> _start() --(asyncio task)--> _run()   (below)
        push() / set_participants() / end() --> _open_source() --> QueueSource
@@ -13,12 +13,12 @@ Architecture
     Each meeting's background task
        _run(): async for each segment in source.segments(), _emit("segment")
          |   every `detect_every` lines (one pass at a time, see _detection_due()),
-         |   and once more after the source ends:
+         |   and once more after the source ends (just after _emit("reviewing")):
          v
        _detect_safely() --> _detect() --> detect_actions() --> [LLM, Role.DETECTOR]
-         v   for each new action
-       _save_case()   save a new custom case from the recent lines
-         |            (blank board: board() --> board_evidence() fills its evidence)
+         v   each new action (a replay also checks its seed_action if none were found)
+       _enqueue() --> _case_for_action()   reuse the stored case, or save a new custom
+         |                                 case (blank board: board_evidence() evidence)
          v   _emit("detected")
        _start_check() --> RunService.start(queue=True)  [ai/agents/runner.py]
          v   one watcher task per run
@@ -51,7 +51,7 @@ from kangaroo.live.board import (
     filed_tickets,
     live_fields,
 )
-from kangaroo.live.detector import detect_actions
+from kangaroo.live.detector import detect_actions, normalize
 from kangaroo.live.source import QueueSource, ReplaySource, TranscriptSource
 from kangaroo.models.case import Case, Segment
 from kangaroo.models.precedent import DEFAULT_USER
@@ -66,6 +66,7 @@ type EventKind = Literal[
     "segment",
     "scanning",
     "scanned",
+    "reviewing",
     "detected",
     "checking",
     "started",
@@ -141,15 +142,21 @@ class MeetingService:
     async def start_replay(
         self, source_case_id: str, delay_seconds: float = 2.0, user_id: str = DEFAULT_USER
     ) -> str:
-        """Replay a stored case's transcript; its evidence stands in for the team's systems."""
+        """Replay a stored case's transcript; its evidence stands in for the team's systems.
+
+        Corpus cases ship with a `candidate_action` that may never be said out loud (e.g. a
+        note that records a "settled" decision). Free-form detection alone misses those, so
+        replay also seeds that stored action once the transcript has finished.
+        """
         stored = await self.repo.get_case(source_case_id)
 
         if stored is None:
             raise CaseNotFoundError(source_case_id)
 
         source = ReplaySource(stored.case.content.segments, delay_seconds)
+        seed = " ".join(stored.case.content.candidate_action.split())
 
-        return self._start(stored, source, user_id=user_id)
+        return self._start(stored, source, user_id=user_id, seed_action=seed)
 
     async def start_live(
         self,
@@ -207,6 +214,7 @@ class MeetingService:
         source: TranscriptSource,
         meeting_id: str = "",
         user_id: str = DEFAULT_USER,
+        seed_action: str = "",
     ) -> str:
         meeting = MeetingState(
             id=meeting_id or uuid.uuid4().hex[:12],
@@ -224,7 +232,7 @@ class MeetingService:
             self._runs.pop(evicted, None)
             self._people.pop(evicted, None)
 
-        task = asyncio.create_task(self._run(meeting, stored, source))
+        task = asyncio.create_task(self._run(meeting, stored, source, seed_action=seed_action))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -267,7 +275,11 @@ class MeetingService:
         )
 
     async def _run(
-        self, meeting: MeetingState, stored: StoredCase, source: TranscriptSource
+        self,
+        meeting: MeetingState,
+        stored: StoredCase,
+        source: TranscriptSource,
+        seed_action: str = "",
     ) -> None:
         heard: list[Segment] = []
         known: list[str] = []
@@ -297,11 +309,21 @@ class MeetingService:
                         self._detect_safely(meeting, stored, list(heard), known, watchers)
                     )
 
+            # Speech is over, but the last detection pass (and any runs) may still be going.
+            # Tell the room immediately so it doesn't look idle while the model works.
+            if heard:
+                self._emit(meeting, "reviewing")
+
             if detecting is not None:
                 await detecting
 
             if since_detection:
                 await self._detect_safely(meeting, stored, heard, known, watchers)
+
+            # Corpus replay: if free-form detection found nothing, still check the case's
+            # own candidate_action (often a note nobody said out loud as a follow-up).
+            if seed_action and not known:
+                await self._enqueue(meeting, stored, heard, heard, known, watchers, seed_action)
 
             await asyncio.gather(*watchers)
             meeting.status = "done"
@@ -367,18 +389,48 @@ class MeetingService:
     ) -> int:
         """Start a check for each new action in the recent lines; returns how many."""
         recent = list(heard[-self.window :])
-        actions = await detect_actions(self.models, recent, known)
+        found = await detect_actions(self.models, recent, known)
+        logger.info(
+            "meeting %s: detection on %d recent / %d heard segments -> %d action(s)",
+            meeting.id,
+            len(recent),
+            len(heard),
+            len(found),
+        )
+        started = 0
 
-        for found in actions:
-            action = found.candidate_action
-            known.append(action)
-            case = await self._save_case(meeting, stored, recent, heard, action)
-            self._emit(meeting, "detected", case_id=case.id, action=action)
-            watchers.append(await self._start_check(meeting, case, action))
+        for item in found:
+            if await self._enqueue(
+                meeting, stored, recent, heard, known, watchers, item.candidate_action
+            ):
+                started += 1
 
-        return len(actions)
+        return started
 
-    async def _save_case(
+    async def _enqueue(
+        self,
+        meeting: MeetingState,
+        stored: StoredCase,
+        recent: Sequence[Segment],
+        heard: Sequence[Segment],
+        known: list[str],
+        watchers: list[asyncio.Task[None]],
+        action: str,
+    ) -> bool:
+        """Save the case for one new action and start its check; False for a blank or repeat."""
+        text = " ".join(action.split())
+
+        if not text or normalize(text) in {normalize(a) for a in known}:
+            return False
+
+        known.append(text)
+        case = await self._case_for_action(meeting, stored, list(recent), heard, text)
+        self._emit(meeting, "detected", case_id=case.id, action=text)
+        watchers.append(await self._start_check(meeting, case, text))
+
+        return True
+
+    async def _case_for_action(
         self,
         meeting: MeetingState,
         stored: StoredCase,
@@ -386,6 +438,19 @@ class MeetingService:
         heard: Sequence[Segment],
         action: str,
     ) -> Case:
+        """Build the case Kangaroo will run for one action.
+
+        Replay of a stored corpus case keeps that case id (and its golden label) when the
+        action is the case's own candidate_action. Live detections always get a fresh custom
+        case id with the recent window as the transcript.
+        """
+        if (
+            stored.case.id != BLANK_BOARD_ID
+            and normalize(action) == normalize(stored.case.content.candidate_action)
+            and meeting.source_case_id == stored.case.id
+        ):
+            return stored.case
+
         update: dict[str, object] = {"segments": recent, "candidate_action": action}
 
         if stored.case.id == BLANK_BOARD_ID:

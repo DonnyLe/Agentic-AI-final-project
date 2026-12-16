@@ -17,13 +17,15 @@ Architecture
                          delete_seed_precedents
         own session      create_evaluation, append_trace, add_precedent
                          claim_review   (UPDATE .. WHERE pending RETURNING)
-                         add_review, add_action   (INSERT .. RETURNING)
+                         add_review, add_action, create_fix_job   (INSERT .. RETURNING)
+                         update_fix_job, fail_unfinished_fix_jobs, put_setting (upsert/delete)
     Reads:
         list_cases        --> _latest_label_subquery()   (label of newest completed run)
         search_precedents --> _visible_to() + cosine_distance --> _precedent()
         list_precedents   --> _visible_to() (only if user_id given) --> _precedent()
         list_trace        --> _trace_record()
-        get_case, next_custom_case_id, get/list_evaluation(s), list_reviews, list_actions
+        get_case, next_custom_case_id, get/list_evaluation(s), list_reviews, list_actions,
+        get_action, get_fix_job, latest_fix_job, get_setting
 
     db/tables.py *Row --(model_validate / _precedent / _trace_record)--> db/records.py
     and kangaroo.models objects, so no ORM object leaves this module.
@@ -43,9 +45,9 @@ from kangaroo.db.records import (
     CaseSource,
     CaseSummary,
     EvaluationRecord,
-    GoogleConnection,
     FixJobChanges,
     FixJobRecord,
+    GoogleConnection,
     ReviewChoice,
     ReviewRecord,
     StoredCase,
@@ -467,6 +469,7 @@ class PostgresRepository:
             await session.execute(
                 delete(GoogleConnectionRow).where(GoogleConnectionRow.id == HOST_CONNECTION)
             )
+
     async def get_action(self, action_id: int) -> ActionRecord | None:
         async with self._session() as session:
             row = await session.get(SimulatedActionRow, action_id)

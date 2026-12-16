@@ -15,11 +15,16 @@ Architecture
           v
     Settings() <-- env vars + ENV_FILE (.env, or .env.prod when KANGAROO_ENV=prod)
       |
-      +-- model_for(Role)           KANGAROO_MODEL_<ROLE>, else kangaroo_model_default
+      |  derived properties (A --> B: A reads B)
+      +-- llm_provider              LLM_BASE_URL host, else the first API key set
+      +-- effective_llm_base_url --> llm_provider
+      +-- llm_api_key -----------> llm_provider
+      +-- model_for(Role) -------> provider_default_model --> llm_provider
       +-- async_database_url        DATABASE_URL rewritten for psycopg
+      +-- github_app_key            GITHUB_APP_PRIVATE_KEY_FILE's text, else the env value
+      +-- fixes_missing --> github_app_key   what ticket fixes still need (app, sandbox key)
 
-    consumers: [ai/llm.py] OpenAICompatibleModels reads llm_base_url, openrouter_api_key,
-               llm_requests_per_minute and model_for();
+    consumers: [ai/llm.py] OpenAICompatibleModels reads the LLM properties and model_for();
                [app.py, seed.py] pass async_database_url to make_engine() [db/postgres.py]
 """
 
@@ -30,7 +35,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import AliasChoices, Field, SecretStr, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from rich.console import Console
 from rich.logging import RichHandler
@@ -39,6 +44,14 @@ APP_DIR = Path(__file__).resolve().parents[2]
 REPO_DIR = APP_DIR.parent
 DATA_DIR = REPO_DIR / "data"
 ENV_FILE = APP_DIR / (".env.prod" if os.environ.get("KANGAROO_ENV") == "prod" else ".env")
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+XAI_BASE_URL = "https://api.x.ai/v1"
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+OPENROUTER_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
+XAI_DEFAULT_MODEL = "grok-4"
+OPENAI_DEFAULT_MODEL = "gpt-4.1-mini"
 
 
 class Role(StrEnum):
@@ -61,10 +74,18 @@ RUN_ROLES = tuple(role for role in Role if role is not Role.FIXER)
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
 
-    llm_base_url: str = "https://openrouter.ai/api/v1"
+    # Empty = auto-detect from whichever provider key is set.
+    llm_base_url: str = ""
     openrouter_api_key: SecretStr = SecretStr("")
+    # xAI Grok. Accept XAI_API_KEY or GROK_API_KEY.
+    xai_api_key: SecretStr = Field(
+        default_factory=lambda: SecretStr(""),
+        validation_alias=AliasChoices("XAI_API_KEY", "GROK_API_KEY", "xai_api_key", "grok_api_key"),
+    )
+    openai_api_key: SecretStr = SecretStr("")
 
-    kangaroo_model_default: str = "nvidia/nemotron-3.5-lightning:free"
+    # Empty = provider default (OpenRouter free model, grok-4, or gpt-4.1-mini).
+    kangaroo_model_default: str = ""
     kangaroo_model_intake: str = ""
     kangaroo_model_supervisor: str = ""
     kangaroo_model_evidence: str = ""
@@ -146,8 +167,78 @@ class Settings(BaseSettings):
     kangaroo_max_concurrent_fixes: int = 1
     kangaroo_log_level: str = "INFO"
 
+    def _secret(self, value: SecretStr) -> str:
+        return value.get_secret_value().strip()
+
+    def _has(self, value: SecretStr) -> bool:
+        return bool(self._secret(value))
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def llm_provider(self) -> str:
+        """Which OpenAI-compatible provider to call: openrouter, xai, openai, or custom."""
+        url = self.llm_base_url.strip()
+        if url:
+            lowered = url.lower()
+            if "openrouter.ai" in lowered:
+                return "openrouter"
+            if "x.ai" in lowered:
+                return "xai"
+            if "openai.com" in lowered:
+                return "openai"
+            return "custom"
+
+        # Prefer the key that is actually set. OpenRouter first for backward compatibility
+        # when several keys are present.
+        if self._has(self.openrouter_api_key):
+            return "openrouter"
+        if self._has(self.xai_api_key):
+            return "xai"
+        if self._has(self.openai_api_key):
+            return "openai"
+        return "openrouter"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def effective_llm_base_url(self) -> str:
+        """Base URL for chat completions: explicit LLM_BASE_URL, else provider default."""
+        if self.llm_base_url.strip():
+            return self.llm_base_url.strip()
+        return {
+            "openrouter": OPENROUTER_BASE_URL,
+            "xai": XAI_BASE_URL,
+            "openai": OPENAI_BASE_URL,
+        }.get(self.llm_provider, OPENROUTER_BASE_URL)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def llm_api_key(self) -> SecretStr:
+        """API key matching the resolved provider (falls back across set keys)."""
+        by_provider = {
+            "openrouter": self.openrouter_api_key,
+            "xai": self.xai_api_key,
+            "openai": self.openai_api_key,
+        }
+        primary = by_provider.get(self.llm_provider)
+        if primary is not None and self._has(primary):
+            return primary
+
+        for key in (self.openrouter_api_key, self.xai_api_key, self.openai_api_key):
+            if self._has(key):
+                return key
+
+        return SecretStr("")
+
+    @property
+    def provider_default_model(self) -> str:
+        return {
+            "openrouter": OPENROUTER_DEFAULT_MODEL,
+            "xai": XAI_DEFAULT_MODEL,
+            "openai": OPENAI_DEFAULT_MODEL,
+        }.get(self.llm_provider, OPENROUTER_DEFAULT_MODEL)
+
     def model_for(self, role: Role) -> str:
-        """The model ID for a role, falling back to the default."""
+        """The model ID for a role, falling back to the default for the active provider."""
         per_role = {
             Role.INTAKE: self.kangaroo_model_intake,
             Role.SUPERVISOR: self.kangaroo_model_supervisor,
@@ -157,8 +248,18 @@ class Settings(BaseSettings):
             Role.DETECTOR: self.kangaroo_model_detector,
             Role.FIXER: self.kangaroo_model_fixer,
         }
+        if chosen := per_role[role].strip():
+            return chosen
 
-        return per_role[role].strip() or self.kangaroo_model_default
+        default = self.kangaroo_model_default.strip()
+        if not default:
+            return self.provider_default_model
+
+        # Baked-in OpenRouter free default is wrong on xAI/OpenAI — swap it.
+        if default == OPENROUTER_DEFAULT_MODEL and self.llm_provider in {"xai", "openai"}:
+            return self.provider_default_model
+
+        return default
 
     @property
     def github_app_key(self) -> str:
@@ -169,7 +270,7 @@ class Settings(BaseSettings):
             except OSError:
                 return ""
 
-        return self.github_app_private_key.get_secret_value().strip().replace("\\n", "\n")
+        return self._secret(self.github_app_private_key).replace("\\n", "\n")
 
     @property
     def fixes_missing(self) -> list[str]:
@@ -179,8 +280,7 @@ class Settings(BaseSettings):
         if not self.github_app_key:
             missing.append("GITHUB_APP_PRIVATE_KEY")
 
-        daytona_key = self.daytona_api_key.get_secret_value().strip()
-        if self.kangaroo_sandbox == "daytona" and not daytona_key:
+        if self.kangaroo_sandbox == "daytona" and not self._has(self.daytona_api_key):
             missing.append("DAYTONA_API_KEY")
 
         return missing

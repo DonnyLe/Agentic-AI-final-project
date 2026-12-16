@@ -14,6 +14,7 @@ Architecture
 
     approve(): _pending() --> same_person() [ai/agents/guards.py] --> _claim("approved")
                  --> execute() --> repo.add_review() --> repo.review_precedent("approved")
+                 --> on_ticket(record)   a filed ticket: FixService.ticket_filed() [fixes/]
                  (execute() raises: repo.set_review_status("pending"), re-raise)
     reject():  _pending() --> outcome_problems() --> _claim("rejected")
                  --> repo.add_review(label) --> repo.review_precedent("corrected")

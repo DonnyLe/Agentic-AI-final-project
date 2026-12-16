@@ -15,12 +15,10 @@ import type {
   StoredCase,
   VoiceSession,
 } from "@/api/types.ts";
+import { readSessionUserId } from "@/lib/session.ts";
 import { readStored, writeStored } from "@/lib/storage.ts";
 
 const TOKEN_KEY = "kangaroo.accessToken";
-
-/** Whose precedent memory runs use; blank means the server's default user. */
-const USER_KEY = "kangaroo.userId";
 
 export function readToken(): string {
   return readStored(TOKEN_KEY);
@@ -28,14 +26,6 @@ export function readToken(): string {
 
 export function saveToken(token: string) {
   writeStored(TOKEN_KEY, token);
-}
-
-export function readUserId(): string {
-  return readStored(USER_KEY);
-}
-
-export function saveUserId(userId: string) {
-  writeStored(USER_KEY, userId);
 }
 
 export class ApiError extends Error {
@@ -66,7 +56,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("x-access-token", token);
   }
 
-  const userId = readUserId();
+  const userId = readSessionUserId();
 
   if (userId) {
     headers.set("x-user-id", userId);

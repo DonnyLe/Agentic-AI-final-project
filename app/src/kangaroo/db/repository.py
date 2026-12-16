@@ -29,7 +29,10 @@ Architecture
         trace        append_trace, list_trace
         reviews      add_review, list_reviews
         precedents   add_/search_/review_/list_precedent(s), delete_seed_precedents
-        actions      add_action, list_actions
+        actions      add_action, list_actions, get_action
+        fix jobs     create_fix_job, update_fix_job, get_fix_job, latest_fix_job,
+                     fail_unfinished_fix_jobs
+        settings     get_setting, put_setting
         lifecycle    close
 """
 
@@ -42,9 +45,9 @@ from kangaroo.db.records import (
     CaseSource,
     CaseSummary,
     EvaluationRecord,
-    GoogleConnection,
     FixJobChanges,
     FixJobRecord,
+    GoogleConnection,
     ReviewChoice,
     ReviewRecord,
     StoredCase,

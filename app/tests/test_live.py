@@ -174,19 +174,26 @@ async def test_unknown_meeting_and_source_case(live_client: httpx.AsyncClient) -
     assert unknown.status_code == 404
 
 
-async def test_nothing_detected_means_no_runs(tmp_path: Path) -> None:
-    models = script("T2", ["R2.3"], proposer="Maya Chen")
+async def test_replay_seeds_the_case_action_when_detector_finds_nothing(
+    tmp_path: Path,
+) -> None:
+    """Corpus cases carry a candidate_action that may never be spoken; replay still checks it."""
+    models = script("T2", ["R2.3"], proposer="Maya Chen", runs=2)
     with_detector(models, [], default=NOTHING)
     app = create_app(await make_services(models), settings(), frontend_dist=tmp_path)
 
     async for client in open_client(app):
         started = await client.post("/api/meetings", json={"case_id": "K-109", "delay_seconds": 0})
         meeting = await wait_for_meeting(client, started.json()["meeting_id"])
+        detected = [e for e in meeting["events"] if e["kind"] == "detected"]
+        prompts = [e for e in meeting["events"] if e["kind"] == "prompt"]
 
         assert meeting["status"] == "done"
-        quiet = {"segment", "scanning", "scanned"}
-        assert [e["kind"] for e in meeting["events"] if e["kind"] not in quiet] == ["done"]
-        assert (await client.get("/api/evaluations")).json() == []
+        assert len(detected) == 1
+        assert detected[0]["data"]["case_id"] == "K-109"
+        assert detected[0]["data"]["action"] == K109.content.candidate_action
+        assert len(prompts) == 1
+        assert len((await client.get("/api/evaluations")).json()) == 1
 
 
 async def test_a_detector_failure_is_a_notice_not_the_end(tmp_path: Path) -> None:

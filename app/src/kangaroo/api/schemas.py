@@ -15,7 +15,7 @@ from kangaroo.db.records import (
 )
 from kangaroo.live.board import Participant
 from kangaroo.models.case import CaseContent
-from kangaroo.policy import Rule
+from kangaroo.policy import Rule, TierInfo
 
 
 class Health(BaseModel):
@@ -61,6 +61,7 @@ class NewReview(BaseModel):
 class PolicyView(BaseModel):
     version: str
     rules: list[Rule]
+    tiers: list[TierInfo]
     markdown: str
     # Model ID per agent role the server is running with now (not a past run's).
     models: dict[str, str]

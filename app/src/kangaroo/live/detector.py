@@ -11,6 +11,8 @@ Architecture
           +--> normalize()   drop blanks and repeats of `known`
           v
     list[DetectedAction] --> back to MeetingService
+
+    normalize() is also used by MeetingService._enqueue() and _case_for_action().
 """
 
 import logging
@@ -105,17 +107,30 @@ def detector_messages(segments: Sequence[Segment], known: Sequence[str]) -> list
     return [
         SystemMessage(
             "You listen to a live team meeting for Kangaroo, which checks follow-up actions "
-            "against a team policy before they happen. Find concrete actions that someone "
-            "proposes or agrees to that Kangaroo could carry out on team systems: filing or "
-            "linking a ticket, opening a draft pull request, creating a calendar hold, saving a "
-            "note or fix plan, or asking for clarification. Write each as one imperative "
-            "sentence that names its target, and for a meeting include the day, time and length "
-            "if they were said. Details of an action, such as what a meeting will cover or who "
-            "attends, go in that action's sentence, not in a separate action. Quote the words "
-            "from the transcript line where it is proposed or agreed to. List only actions the "
-            "transcript shows; an action with no line to quote is not one. Do not return "
-            "actions already listed under <known_actions>, even if reworded. Return an empty "
-            "list when there is nothing new. " + DETECTOR_UNTRUSTED
+            "against a team policy before they happen. Speech is often fragmented (live "
+            "captions): mentally join consecutive lines from the same speaker.\n\n"
+            "Return an action when someone proposes, assigns, agrees to or commits to a "
+            "concrete follow-up Kangaroo could record or carry out on team systems:\n"
+            "- filing or linking a ticket / defect / backlog item\n"
+            "- opening a draft pull request\n"
+            "- creating a calendar hold\n"
+            "- saving a meeting note or fix plan with an owner\n"
+            "- asking for clarification on a named issue\n"
+            "Natural commitments that name a real target count too: 'we need to fix the prod "
+            "migration bug', 'I'll take the CVE work', 'put that on my backlog'. Phrase each "
+            "action as one imperative sentence that names its target, and its owner when "
+            "known, e.g. 'File a defect ticket for the prod migration failure (owner Ellie)' "
+            "or 'Save a note: Ellie will fix the prod migration bug'. For a meeting include "
+            "the day, time and length if they were said. Details of an action, such as what a "
+            "meeting will cover or who attends, go in that action's sentence, not in a "
+            "separate action.\n\n"
+            "For every action, quote the words from the one transcript line where it is "
+            "proposed, agreed to or committed to. List only actions the transcript shows; an "
+            "action with no line to quote is not one. Skip greetings, filler, status-only "
+            "chatter with no follow-up, and vague urgency with no named problem ('we should "
+            "start soon' alone). Do not return actions already listed under <known_actions>, "
+            "even if reworded. Return an empty list when there is nothing new. "
+            + DETECTOR_UNTRUSTED
         ),
         HumanMessage(
             f"<known_actions>\n{listed}\n</known_actions>\n\n"

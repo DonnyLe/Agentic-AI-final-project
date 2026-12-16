@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { api } from "@/api/client.ts";
 import { useApi, useMeetingStream } from "@/api/hooks.ts";
@@ -9,7 +9,7 @@ import { KangarooFeed } from "@/screens/meeting/components/KangarooFeed.tsx";
 import { LiveBar } from "@/screens/meeting/components/LiveBar.tsx";
 import { LiveTranscript } from "@/screens/meeting/components/LiveTranscript.tsx";
 import { Setup } from "@/screens/meeting/components/Setup.tsx";
-import { itemsOf, scanOf, segmentsOf } from "@/screens/meeting/items.ts";
+import { itemsOf, scanOf, segmentsOf, speechEnded } from "@/screens/meeting/items.ts";
 import { readAutoAsk, readPeople, writeAutoAsk, writePeople } from "@/screens/meeting/people.ts";
 import { type Meeting, RoomContext } from "@/screens/meeting/room.ts";
 import { useAnswerer } from "@/screens/meeting/useAnswerer.ts";
@@ -39,6 +39,20 @@ export function MeetingScreen({
   const { answering, onAnswer, lastAnswerer } = useAnswerer(inCall);
   const stream = useMeetingStream(meeting?.id ?? null);
   const items = itemsOf(stream.events);
+  const segments = segmentsOf(stream.events);
+  const [incoming, setIncoming] = useState(false);
+  const freshId = incoming ? (segments.at(-1)?.segment_id ?? null) : null;
+
+  useEffect(() => {
+    if (segments.length === 0) {
+      return;
+    }
+
+    setIncoming(true);
+    const timer = window.setTimeout(() => setIncoming(false), 2800);
+
+    return () => window.clearTimeout(timer);
+  }, [segments.length]);
   const auto = useAutoAsk(items, meeting?.live === true && autoAsk, inCall);
   useMeetingActivity(items, scanOf(stream.events), onActivity);
 
@@ -112,11 +126,17 @@ export function MeetingScreen({
             />
           )}
           <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line">
-            <section className="min-h-0 overflow-y-auto p-6">
-              <h2 className="mb-3 text-xs font-medium text-ink-3">
-                Transcript{stream.ended ? " (ended)" : ""}
+            <section className="flex min-h-0 flex-col p-6">
+              <h2 className="mb-3 flex items-center gap-2 text-xs font-medium text-ink-3">
+                Transcript
+                {speechEnded(stream.events) ? " (ended)" : ""}
+                {incoming && !speechEnded(stream.events) && (
+                  <span className="rounded-full bg-forest/10 px-2 py-0.5 text-[10.5px] font-medium text-forest">
+                    New line
+                  </span>
+                )}
               </h2>
-              <LiveTranscript segments={segmentsOf(stream.events)} />
+              <LiveTranscript segments={segments} freshId={freshId} />
             </section>
             <KangarooFeed
               events={stream.events}

@@ -28,7 +28,15 @@ const BLANK: Item = {
   since: "",
 };
 
-const MEETING_ONLY = ["segment", "scanning", "scanned", "done", "failed", "notice"] as const;
+const MEETING_ONLY = [
+  "segment",
+  "scanning",
+  "scanned",
+  "reviewing",
+  "done",
+  "failed",
+  "notice",
+] as const;
 
 const MEETING_ONLY_KINDS: ReadonlySet<string> = new Set(MEETING_ONLY);
 
@@ -87,6 +95,29 @@ export function noticesOf(events: MeetingEvent[]): string[] {
 
 export function segmentsOf(events: MeetingEvent[]): Segment[] {
   return events.flatMap((event) => (event.kind === "segment" ? [event.data] : []));
+}
+
+/** True once the transcript has stopped, even if checks are still running. */
+export function speechEnded(events: MeetingEvent[]): boolean {
+  return events.some(
+    (event) => event.kind === "reviewing" || event.kind === "done" || event.kind === "failed",
+  );
+}
+
+/** Speech is over and the final detector pass hasn't started yet (or isn't needed and the
+ * checks are finishing): the room should say so rather than look idle. */
+export function reviewingNow(events: MeetingEvent[]): boolean {
+  let reviewing = false;
+
+  for (const event of events) {
+    if (event.kind === "reviewing") {
+      reviewing = true;
+    } else if (event.kind === "scanning" || event.kind === "done" || event.kind === "failed") {
+      reviewing = false;
+    }
+  }
+
+  return reviewing;
 }
 
 /** Why the meeting failed, or null while it hasn't. */

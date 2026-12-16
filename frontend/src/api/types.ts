@@ -167,9 +167,19 @@ export interface Rule {
   text: string;
 }
 
+/** One row of the policy's tier table. */
+export interface TierInfo {
+  id: string;
+  name: string;
+  evidence: string;
+  default_action: string;
+  approval: string;
+}
+
 export interface PolicyView {
   version: string;
   rules: Rule[];
+  tiers: TierInfo[];
   markdown: string;
   /** Model ID per agent role the server is running with now. */
   models: { [role: string]: string };
@@ -233,6 +243,7 @@ export type MeetingEvent = (
       data: { scan: number; first_segment: string; last_segment: string; lines: number };
     }
   | { seq: number; kind: "scanned"; data: { scan: number; found: number; error: string } }
+  | { seq: number; kind: "reviewing"; data: { [key: string]: never } }
   | { seq: number; kind: "detected"; data: { case_id: string; action: string } }
   | { seq: number; kind: "checking"; data: RunRef }
   | { seq: number; kind: "started"; data: RunRef }

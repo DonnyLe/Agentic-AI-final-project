@@ -14,11 +14,15 @@ Architecture
       +--1:N-----> trace_events (TraceEventRow)              unique (evaluation_id, seq)
       +--1:N-----> reviewer_decisions (ReviewerDecisionRow)
       +--1:N-----> simulated_actions (SimulatedActionRow)
+      |                  +--1:N--> fix_jobs (FixJobRow)      ticket fixes, newest is current
       +--1:0..1--> precedents (PrecedentRow)                 FK evaluation_id, nullable unique
 
     precedents: evaluation_id and user_id are NULL for seed rows (shared with every user);
     case_id is a plain string, not a FK; embedding is Vector(EMBEDDING_DIM) from
     [ai/embeddings.py] for pgvector cosine search.
+
+    app_settings (AppSettingRow): key/value settings shared by every user, such as the
+    repository ticket fixes open PRs against.
 """
 
 import uuid
@@ -174,6 +178,8 @@ class GoogleConnectionRow(Base):
     refresh_token: Mapped[str] = mapped_column(Text)
     scopes: Mapped[str] = mapped_column(Text)
     connected_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class FixJobRow(Base):
     """The fixer agent's attempts at filed tickets (kangaroo.fixes)."""
 

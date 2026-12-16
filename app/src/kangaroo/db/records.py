@@ -15,8 +15,10 @@ Architecture
     TraceRecord       list_trace()  (seq + TraceEvent)     [api/schemas.py]
     ReviewRecord      add_review(), list_reviews()         [review.py], [api/routes/],
                                                            [api/schemas.py]
-    ActionRecord      add_action(), list_actions()         [review.py], [live/board.py],
-                                                           [api/schemas.py]
+    ActionRecord      add_action(), list_actions(),        [review.py], [live/board.py],
+                      get_action()                         [api/schemas.py], [fixes/]
+    FixJobRecord      create_/get_/latest_fix_job()        [fixes/service.py],
+                                                           [api/routes/fixes.py]
 
     decision_fields(Decision, ...) --(JSON dict)--> complete_evaluation() in both repositories
 """
@@ -139,6 +141,8 @@ class GoogleConnection(BaseModel):
     refresh_token: str
     scopes: str
     connected_at: datetime
+
+
 # A ticket fix moves left to right; needs_info, skipped, pr_opened and failed are final.
 type FixStatus = Literal[
     "queued",

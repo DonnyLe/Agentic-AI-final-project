@@ -16,6 +16,8 @@ Architecture
           |       claim_review --> set_review_status()   (only while still "pending")
           |       list_cases --> _latest_label()          (label of newest completed run)
           |
+          +--> self.fix_jobs / settings      (fix jobs, shared settings)
+          |
           +--> self.precedents: list[StoredPrecedent]
                   search_precedents --> StoredPrecedent.visible_to() + _cosine() --> top N
                   list_precedents   --> StoredPrecedent.visible_to()   (newest first)
@@ -35,9 +37,9 @@ from kangaroo.db.records import (
     CaseSource,
     CaseSummary,
     EvaluationRecord,
-    GoogleConnection,
     FixJobChanges,
     FixJobRecord,
+    GoogleConnection,
     ReviewChoice,
     ReviewRecord,
     StoredCase,
@@ -300,6 +302,7 @@ class InMemoryRepository:
 
     async def delete_google_connection(self) -> None:
         self.google = None
+
     async def get_action(self, action_id: int) -> ActionRecord | None:
         return next((a for a in self.actions if a.id == action_id), None)
 

@@ -4,8 +4,8 @@ import { ApiError, api } from "@/api/client.ts";
 import type { Approvers } from "@/api/types.ts";
 import { INPUT } from "@/components/classes.ts";
 import { ErrorBanner } from "@/components/ErrorBanner.tsx";
-import { rememberReviewer } from "@/components/review/reviewer.ts";
 import { type RecordDecision, useVoiceApproval } from "@/hooks/useVoiceApproval.ts";
+import { readSessionName } from "@/lib/session.ts";
 import { pickDecider } from "@/screens/meeting/approvers.ts";
 import { RoomContext } from "@/screens/meeting/room.ts";
 
@@ -23,7 +23,7 @@ export function VoiceControls({
   onEnded,
   initialName,
 }: VoiceControlsProps) {
-  const [name, setName] = useState(initialName);
+  const [name, setName] = useState(() => initialName || readSessionName());
   const room = useContext(RoomContext);
   const { autoDone, meetingId, setInCall } = room;
   const auto = room.autoTarget === evaluationId;
@@ -93,7 +93,6 @@ export function VoiceControls({
   }, [auto, voice.state, voice.error, autoDone]);
 
   const talk = () => {
-    rememberReviewer(name.trim());
     callAudience.current = [name.trim()];
     void voice.start([name.trim()]);
   };

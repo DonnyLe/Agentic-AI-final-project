@@ -8,7 +8,7 @@ Architecture
        +--> blank_case() --> live_fields()       start_live() with no evidence case
        +--> live_fields()                        _as_live(): a stored case, held today
        +--> filed_tickets() --> filed_ticket()   board(): FILE_TICKET ActionRecords -> Ticket
-       +--> board_evidence()                     _save_case() on the blank board
+       +--> board_evidence()                     _case_for_action() on the blank board
                |
                +--> roster_of() --> source.speaker_id()   (declared + heard people)
                +--> words() [ai/tools/evidence.py]   keyword overlap with tickets
