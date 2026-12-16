@@ -231,7 +231,7 @@ async def test_scalar_docs(client: httpx.AsyncClient) -> None:
 async def test_policy(client: httpx.AsyncClient) -> None:
     body = (await client.get("/api/policy")).json()
 
-    assert body["version"] == "1.3"
+    assert body["version"] == "1.4"
     assert len(body["rules"]) == 14
 
 

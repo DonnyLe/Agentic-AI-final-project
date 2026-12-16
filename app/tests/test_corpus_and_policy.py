@@ -59,7 +59,7 @@ def test_golden_labels() -> None:
 def test_policy_has_fourteen_rules_across_four_tiers() -> None:
     policy = load_policy()
 
-    assert policy.version == "1.3"
+    assert policy.version == "1.4"
     assert len(policy.rules) == 14
     assert {rule.tier for rule in policy.rules.values()} == {"T1", "T2", "T3", "T4"}
     assert policy.rules["R2.3"].name == "Third-party attribution"

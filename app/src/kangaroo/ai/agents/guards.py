@@ -175,6 +175,14 @@ _NEEDS_REVIEW = ProposedAction(
 )
 
 
+_NOT_PROPOSED = ProposedAction(
+    restrictiveness=Restrictiveness.REFUSE,
+    summary="Log that nobody in the meeting proposed this action; nothing is drafted or filed.",
+    requires_approval=False,
+    operation=Operation.LOG_REFUSAL,
+)
+
+
 def check_adjudication(output: AdjudicatorOutput, tier: Tier, policy: Policy) -> list[str]:
     """Problems with an adjudicator answer. Empty means it can stand."""
     problems: list[str] = []
@@ -267,5 +275,17 @@ def needs_review(
         rationale=reason,
         proposed_action=_NEEDS_REVIEW,
         flags=flags or [],
+        policy_version=policy.version,
+    )
+
+
+def not_proposed(reason: str, policy: Policy, tier: Tier | None, flags: list[str]) -> Decision:
+    """An action the transcript doesn't show anyone proposing: refused and logged, no review."""
+    return Decision(
+        verdict=Verdict.NOT_PROPOSED,
+        tier=tier,
+        rationale=reason,
+        proposed_action=_NOT_PROPOSED,
+        flags=flags,
         policy_version=policy.version,
     )
