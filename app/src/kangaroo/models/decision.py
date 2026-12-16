@@ -12,6 +12,8 @@ class Verdict(StrEnum):
     NO_VIOLATION = "no_violation"
     VIOLATION = "violation"
     NEEDS_REVIEW = "needs_review"
+    # No transcript line shows anyone proposing the action, so it is dropped before review.
+    NOT_PROPOSED = "not_proposed"
 
 
 class Restrictiveness(IntEnum):

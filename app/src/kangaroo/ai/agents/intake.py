@@ -23,10 +23,30 @@ def intake_messages(case: Case, policy: Policy) -> list[BaseMessage]:
             "and state the meeting facts that bear on it.\n\n"
             f"Tiers (policy v{policy.version}):\n{tiers_text(policy)}\n\n"
             "Classify the candidate action exactly as written, by the kind of action it takes, "
-            "even if the policy may end up redirecting or refusing it. " + UNTRUSTED
+            "even if the policy may end up redirecting or refusing it. Cite the segments where "
+            "someone proposes, asks for or agrees to it. If no segment does, cite none and set "
+            "proposed_in_meeting to false. " + UNTRUSTED
         ),
         HumanMessage(render_case(case)),
     ]
+
+
+def grounding_problem(result: IntakeResult, case: Case) -> str:
+    """Why the transcript doesn't support the action, or "" when it does.
+
+    Empty citations alone pass, so a model that skips the field doesn't refuse real actions;
+    citations that all point outside the transcript don't.
+    """
+    if not result.proposed_in_meeting:
+        return "No line of the meeting shows anyone proposing or agreeing to this action."
+
+    known = {s.segment_id for s in case.content.segments}
+
+    if result.cited_segment_ids and not any(i in known for i in result.cited_segment_ids):
+        cited = ", ".join(result.cited_segment_ids)
+        return f"The lines cited for this action ({cited}) are not in the meeting transcript."
+
+    return ""
 
 
 def make_intake(models: ModelProvider, policy: Policy) -> Node:
@@ -51,6 +71,12 @@ def make_intake(models: ModelProvider, policy: Policy) -> Node:
             possible_injection=injected,
         )
 
-        return {"intake": result, "flags": flags}
+        update: Update = {"intake": result, "flags": flags}
+
+        if problem := grounding_problem(result, state.case):
+            emit("intake", TraceKind.INTAKE, f"Not proposed in the meeting: {problem}")
+            update["decision"] = guards.not_proposed(problem, policy, result.action_class, flags)
+
+        return update
 
     return intake
