@@ -20,6 +20,7 @@ from fastapi import Depends, Request
 from kangaroo.ai.agents.runner import RunService
 from kangaroo.db.repository import Repository
 from kangaroo.integrations.google_calendar import GoogleCalendar
+from kangaroo.fixes.service import FixService
 from kangaroo.live.meetings import MeetingService
 from kangaroo.policy import Policy
 from kangaroo.review import ReviewService
@@ -34,6 +35,7 @@ class Services:
     meetings: MeetingService
     # None when KANGAROO_CALENDAR=simulated.
     calendar: GoogleCalendar | None = None
+    fixes: FixService | None = None
 
 
 def get_services(request: Request) -> Services:

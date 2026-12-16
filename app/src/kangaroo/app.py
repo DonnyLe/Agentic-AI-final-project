@@ -44,11 +44,12 @@ from kangaroo.ai.embeddings import CloudflareEmbedder
 from kangaroo.ai.llm import OpenAICompatibleModels
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.api.middlewares.auth import require_token
-from kangaroo.api.routes import cases, google, meetings, policy, runs, voice
+from kangaroo.api.routes import cases, fixes, google, meetings, policy, runs, voice
 from kangaroo.api.schemas import Health
 from kangaroo.api.services import Services
 from kangaroo.config import REPO_DIR, Settings, get_settings, setup_logging
 from kangaroo.db.postgres import PostgresRepository, make_engine
+from kangaroo.fixes.service import FixService
 from kangaroo.integrations.google_calendar import GoogleCalendar
 from kangaroo.live.meetings import MeetingService
 from kangaroo.policy import load_policy
@@ -80,13 +81,24 @@ def production_services(settings: Settings) -> Services:
         precedents,
     )
 
+    fix_service = FixService(repo, models, settings)
+
+    if fix_service.missing:
+        logger.warning(
+            "ticket fixes off until %s set: filed tickets will be skipped",
+            ", ".join(fix_service.missing),
+        )
+
     return Services(
         repo=repo,
         runs=run_service,
         policy=loaded_policy,
-        reviews=ReviewService(repo, loaded_policy, calendar),
+        reviews=ReviewService(
+            repo, loaded_policy, calendar, on_ticket=fix_service.ticket_filed
+        ),
         meetings=MeetingService(repo, run_service, models, live_calendar=calendar is not None),
         calendar=calendar,
+        fixes=fix_service,
     )
 
 
@@ -95,6 +107,10 @@ def _lifespan(services: Services | None, settings: Settings):
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.services = services or production_services(settings)
         svc = app.state.services
+
+        if svc.fixes:
+            await svc.fixes.recover()
+
         logger.info(
             "started: policy %s, models %s, %d concurrent runs, access token %s, calendar %s",
             svc.policy.version,
@@ -106,6 +122,10 @@ def _lifespan(services: Services | None, settings: Settings):
         yield
         logger.info("shutting down, waiting for runs in progress")
         await app.state.services.meetings.shutdown()
+
+        if app.state.services.fixes:
+            await app.state.services.fixes.shutdown()
+
         await app.state.services.runs.wait_all()
         await app.state.services.repo.close()
 
@@ -149,7 +169,7 @@ def create_app(
 
     protected = [Depends(require_token)]
 
-    for module in (cases, runs, policy, voice, meetings, google):
+    for module in (cases, runs, policy, voice, meetings, google, fixes):
         app.include_router(module.router, prefix="/api", dependencies=protected)
 
     app.include_router(google.callback_router, prefix="/api")

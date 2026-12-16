@@ -139,3 +139,64 @@ class GoogleConnection(BaseModel):
     refresh_token: str
     scopes: str
     connected_at: datetime
+# A ticket fix moves left to right; needs_info, skipped, pr_opened and failed are final.
+type FixStatus = Literal[
+    "queued",
+    "triaging",
+    "needs_info",
+    "skipped",
+    "starting_sandbox",
+    "cloning",
+    "investigating",
+    "testing",
+    "opening_pr",
+    "pr_opened",
+    "failed",
+]
+
+FINAL_FIX_STATUSES: frozenset[FixStatus] = frozenset(
+    {"needs_info", "skipped", "pr_opened", "failed"}
+)
+
+
+class FixJobRecord(BaseModel):
+    """One attempt by the fixer agent at a filed ticket (an ActionRecord)."""
+
+    id: int
+    action_id: int
+    status: FixStatus
+    # What the agent is doing now, or why it stopped.
+    message: str
+    # owner/name, as configured when the job started.
+    repo: str
+    # The change the ticket asks for, as the clarity check read it.
+    goal: str
+    branch: str | None
+    pr_url: str | None
+    pr_number: int | None
+    test_command: str | None
+    test_exit_code: int | None
+    test_output: str | None
+    created_at: datetime
+    updated_at: datetime
+
+    @property
+    def finished(self) -> bool:
+        return self.status in FINAL_FIX_STATUSES
+
+
+class FixJobChanges(BaseModel):
+    """Fields a fix job update may set; unset fields keep their value."""
+
+    status: FixStatus | None = None
+    message: str | None = None
+    goal: str | None = None
+    branch: str | None = None
+    pr_url: str | None = None
+    pr_number: int | None = None
+    test_command: str | None = None
+    test_exit_code: int | None = None
+    test_output: str | None = None
+
+    def fields(self) -> dict[str, object]:
+        return self.model_dump(exclude_unset=True)

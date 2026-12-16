@@ -555,7 +555,11 @@ async def test_an_unknown_meeting_has_no_board(live_client: httpx.AsyncClient) -
 
 def test_board_search_names_tickets_that_share_words_with_the_action() -> None:
     ticket = Ticket(
-        id="TCK-4", title="Invoice PDF job stuck", description="", filed_by_approval_of="Dev Patel"
+        id="TCK-4",
+        action_id=4,
+        title="Invoice PDF job stuck",
+        description="",
+        filed_by_approval_of="Dev Patel",
     )
     heard = [Segment(segment_id="s1", speaker_id="maya-chen", speaker="Maya Chen", text="hi")]
 

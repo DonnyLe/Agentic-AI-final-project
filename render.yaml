@@ -29,5 +29,20 @@ services:
         value: https://openrouter.ai/api/v1
       - key: KANGAROO_MODEL_DEFAULT
         value: nvidia/nemotron-3.5-lightning:free
+      # Ticket fixes: Kangaroo's GitHub App (README > Ticket fixes) and a Daytona key.
+      # Put the app's .pem in a Render secret file and point GITHUB_APP_PRIVATE_KEY_FILE
+      # at it (/etc/secrets/<file name>), or paste it into GITHUB_APP_PRIVATE_KEY.
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_APP_PRIVATE_KEY_FILE
+        sync: false
+      - key: GITHUB_APP_PRIVATE_KEY
+        sync: false
+      - key: GITHUB_APP_SLUG
+        sync: false
+      - key: DAYTONA_API_KEY
+        sync: false
+      - key: KANGAROO_MODEL_FIXER
+        sync: false
       - key: KANGAROO_LOG_LEVEL
         value: INFO

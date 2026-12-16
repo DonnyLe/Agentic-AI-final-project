@@ -1,4 +1,5 @@
 import type { BoardTicket } from "@/api/types.ts";
+import { TicketFix } from "@/components/tickets/TicketFix.tsx";
 
 /** The tickets filed so far in a blank-board meeting. */
 export function Board({ tickets }: { tickets: BoardTicket[] }) {
@@ -14,6 +15,7 @@ export function Board({ tickets }: { tickets: BoardTicket[] }) {
               <span className="font-mono text-xs text-ink-3">{ticket.id}</span>{" "}
               <span className="font-medium">{ticket.title}</span>
               <span className="text-ink-3"> · approved by {ticket.filed_by_approval_of}</span>
+              <TicketFix actionId={ticket.action_id} />
             </li>
           ))}
         </ul>

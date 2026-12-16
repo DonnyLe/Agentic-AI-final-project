@@ -78,6 +78,8 @@ def blank_case(meeting_id: str, timezone: str | None = None) -> StoredCase:
 
 class Ticket(BaseModel):
     id: str
+    # The FILE_TICKET ActionRecord behind it: what the fixer agent's status is keyed by.
+    action_id: int
     title: str
     description: str
     status: str = "open"
@@ -87,6 +89,7 @@ class Ticket(BaseModel):
 def filed_ticket(record: ActionRecord) -> Ticket:
     return Ticket(
         id=f"TCK-{record.id}",
+        action_id=record.id,
         title=record.title,
         description=record.body,
         filed_by_approval_of=record.authorized_by,

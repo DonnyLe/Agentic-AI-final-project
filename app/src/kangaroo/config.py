@@ -50,6 +50,12 @@ class Role(StrEnum):
     ADJUDICATOR = "adjudicator"
     ACTION = "action"
     DETECTOR = "detector"
+    # Not part of a case run: checks a filed ticket is clear, then fixes it in a sandbox.
+    FIXER = "fixer"
+
+
+# The roles a case run uses, recorded with each evaluation.
+RUN_ROLES = tuple(role for role in Role if role is not Role.FIXER)
 
 
 class Settings(BaseSettings):
@@ -65,6 +71,7 @@ class Settings(BaseSettings):
     kangaroo_model_adjudicator: str = ""
     kangaroo_model_action: str = ""
     kangaroo_model_detector: str = ""
+    kangaroo_model_fixer: str = ""
 
     # Sent as `reasoning_effort` when set. "none" turns off thinking on models that think
     # by default (e.g. Qwen 3.5 on Ollama), which otherwise makes each call take minutes.
@@ -110,6 +117,33 @@ class Settings(BaseSettings):
     # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     kangaroo_secret_key: SecretStr = SecretStr("")
     kangaroo_max_concurrent_runs: int = 2
+
+    # Ticket fixes (kangaroo.fixes): an agent clones the repo picked in the profile panel
+    # into a sandbox, fixes the ticket and opens a draft PR, as Kangaroo's GitHub App.
+    # Off until the app's ID and private key are set.
+    github_app_id: str = ""
+    # The PEM key GitHub generated for the app ("\n" escapes are fine), or a path to it in
+    # GITHUB_APP_PRIVATE_KEY_FILE (e.g. a Render secret file). The file wins if both are set.
+    github_app_private_key: SecretStr = SecretStr("")
+    github_app_private_key_file: str = ""
+    # The app's URL name (github.com/apps/<slug>), for the "Install on GitHub" link.
+    github_app_slug: str = ""
+    # "daytona" (needs DAYTONA_API_KEY) or "docker" (Docker on this machine).
+    kangaroo_sandbox: Literal["daytona", "docker"] = "daytona"
+    daytona_api_key: SecretStr = SecretStr("")
+    daytona_api_url: str = ""
+    daytona_target: str = ""
+    # The only hosts a Daytona sandbox may reach: the repo and package registries.
+    # Set it empty to leave the sandbox's network as your Daytona plan allows. Tier 1/2 plans
+    # refuse an allow list; the sandbox is then created without it (GitHub and PyPI stay open).
+    kangaroo_sandbox_domains: str = (
+        "github.com,codeload.github.com,objects.githubusercontent.com,"
+        "pypi.org,files.pythonhosted.org,registry.npmjs.org"
+    )
+    # Docker only: the image needs git (python:3.12-slim has none).
+    kangaroo_sandbox_image: str = "python:3.12"
+    kangaroo_fix_timeout_minutes: int = 20
+    kangaroo_max_concurrent_fixes: int = 1
     kangaroo_log_level: str = "INFO"
 
     def model_for(self, role: Role) -> str:
@@ -121,9 +155,35 @@ class Settings(BaseSettings):
             Role.ADJUDICATOR: self.kangaroo_model_adjudicator,
             Role.ACTION: self.kangaroo_model_action,
             Role.DETECTOR: self.kangaroo_model_detector,
+            Role.FIXER: self.kangaroo_model_fixer,
         }
 
         return per_role[role].strip() or self.kangaroo_model_default
+
+    @property
+    def github_app_key(self) -> str:
+        """The GitHub App's PEM private key, or blank if it isn't set or can't be read."""
+        if path := self.github_app_private_key_file.strip():
+            try:
+                return Path(path).expanduser().read_text().strip()
+            except OSError:
+                return ""
+
+        return self.github_app_private_key.get_secret_value().strip().replace("\\n", "\n")
+
+    @property
+    def fixes_missing(self) -> list[str]:
+        """Settings ticket fixes still need; empty when the fixer can run."""
+        missing = [] if self.github_app_id.strip() else ["GITHUB_APP_ID"]
+
+        if not self.github_app_key:
+            missing.append("GITHUB_APP_PRIVATE_KEY")
+
+        daytona_key = self.daytona_api_key.get_secret_value().strip()
+        if self.kangaroo_sandbox == "daytona" and not daytona_key:
+            missing.append("DAYTONA_API_KEY")
+
+        return missing
 
     @property
     def async_database_url(self) -> str:

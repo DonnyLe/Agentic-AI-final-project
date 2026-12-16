@@ -4,9 +4,11 @@ import type {
   CaseSummary,
   Evaluation,
   GoogleStatus,
+  FixJob,
   NewReview,
   Participant,
   PolicyView,
+  RepoSettings,
   Review,
   RunDetail,
   Segment,
@@ -135,6 +137,26 @@ const google = {
   disconnect: () => request<GoogleStatus>("/api/google/disconnect", { method: "POST" }),
 };
 
+const settings = {
+  repo: () => request<RepoSettings>("/api/settings/repo"),
+  /** `repo` is owner/name or a github.com URL; a blank branch means the repo's default. */
+  saveRepo: (repo: string, baseBranch: string) =>
+    request<RepoSettings>("/api/settings/repo", {
+      method: "PUT",
+      body: JSON.stringify({ repo, base_branch: baseBranch }),
+    }),
+  clearRepo: () => request<RepoSettings>("/api/settings/repo", { method: "DELETE" }),
+  /** The repositories Kangaroo's GitHub App is installed on. */
+  repoChoices: () => request<string[]>("/api/settings/repo/choices"),
+};
+
+const fixes = {
+  /** The ticket's latest fix job, or null if the agent never started on it. */
+  get: (actionId: number) => request<FixJob | null>(`/api/tickets/${actionId}/fix`),
+  /** Run the agent now, even on a ticket the clarity check held back. */
+  start: (actionId: number) => request<FixJob>(`/api/tickets/${actionId}/fix`, { method: "POST" }),
+};
+
 export const api = {
   google,
   cases: () => request<CaseSummary[]>("/api/cases"),
@@ -156,6 +178,8 @@ export const api = {
     }),
   policy: () => request<PolicyView>("/api/policy"),
   meetings,
+  settings,
+  fixes,
   /** Only those of `approvers` the policy lets decide end up in the session. */
   voiceSession: (evaluationId: string, approvers: string[]) =>
     request<VoiceSession>("/api/voice/session", {

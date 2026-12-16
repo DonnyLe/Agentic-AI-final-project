@@ -31,17 +31,21 @@ Architecture
 
 import uuid
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import ColumnElement, Executable, ScalarSelect, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from kangaroo.db.records import (
+    FINAL_FIX_STATUSES,
     ActionRecord,
     CaseSource,
     CaseSummary,
     EvaluationRecord,
     GoogleConnection,
+    FixJobChanges,
+    FixJobRecord,
     ReviewChoice,
     ReviewRecord,
     StoredCase,
@@ -49,8 +53,10 @@ from kangaroo.db.records import (
     decision_fields,
 )
 from kangaroo.db.tables import (
+    AppSettingRow,
     CaseRow,
     EvaluationRow,
+    FixJobRow,
     GoldenLabelRow,
     GoogleConnectionRow,
     PrecedentRow,
@@ -461,6 +467,79 @@ class PostgresRepository:
             await session.execute(
                 delete(GoogleConnectionRow).where(GoogleConnectionRow.id == HOST_CONNECTION)
             )
+    async def get_action(self, action_id: int) -> ActionRecord | None:
+        async with self._session() as session:
+            row = await session.get(SimulatedActionRow, action_id)
+
+        return ActionRecord.model_validate(row, from_attributes=True) if row else None
+
+    async def create_fix_job(self, action_id: int, repo: str, message: str) -> FixJobRecord:
+        statement = (
+            insert(FixJobRow)
+            .values(action_id=action_id, status="queued", message=message, repo=repo)
+            .returning(FixJobRow)
+        )
+
+        async with self._session.begin() as session:
+            row = (await session.scalars(statement)).one()
+
+        return FixJobRecord.model_validate(row, from_attributes=True)
+
+    async def update_fix_job(self, job_id: int, changes: FixJobChanges) -> None:
+        await self._execute(
+            update(FixJobRow)
+            .where(FixJobRow.id == job_id)
+            .values(**changes.fields(), updated_at=func.now())
+        )
+
+    async def get_fix_job(self, job_id: int) -> FixJobRecord | None:
+        async with self._session() as session:
+            row = await session.get(FixJobRow, job_id)
+
+        return FixJobRecord.model_validate(row, from_attributes=True) if row else None
+
+    async def latest_fix_job(self, action_id: int) -> FixJobRecord | None:
+        query = (
+            select(FixJobRow)
+            .where(FixJobRow.action_id == action_id)
+            .order_by(FixJobRow.id.desc())
+            .limit(1)
+        )
+
+        async with self._session() as session:
+            row = await session.scalar(query)
+
+        return FixJobRecord.model_validate(row, from_attributes=True) if row else None
+
+    async def fail_unfinished_fix_jobs(self, message: str) -> int:
+        statement = (
+            update(FixJobRow)
+            .where(FixJobRow.status.not_in(FINAL_FIX_STATUSES))
+            .values(status="failed", message=message, updated_at=func.now())
+            .returning(FixJobRow.id)
+        )
+
+        async with self._session.begin() as session:
+            return len((await session.scalars(statement)).all())
+
+    async def get_setting(self, key: str) -> dict[str, Any] | None:
+        async with self._session() as session:
+            row = await session.get(AppSettingRow, key)
+
+        return dict(row.value) if row else None
+
+    async def put_setting(self, key: str, value: dict[str, Any] | None, updated_by: str) -> None:
+        if value is None:
+            await self._execute(delete(AppSettingRow).where(AppSettingRow.key == key))
+            return
+
+        statement = insert(AppSettingRow).values(key=key, value=value, updated_by=updated_by)
+        await self._execute(
+            statement.on_conflict_do_update(
+                index_elements=[AppSettingRow.key],
+                set_={"value": value, "updated_by": updated_by, "updated_at": func.now()},
+            )
+        )
 
     async def close(self) -> None:
         await self.engine.dispose()

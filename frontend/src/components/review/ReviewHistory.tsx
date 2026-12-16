@@ -1,5 +1,6 @@
 import type { Review, SimulatedAction } from "@/api/types.ts";
 import { ExternalLink } from "@/components/ExternalLink.tsx";
+import { TicketFix } from "@/components/tickets/TicketFix.tsx";
 
 /** Past reviews and the writes they caused. */
 export function ReviewHistory({
@@ -30,10 +31,13 @@ export function ReviewHistory({
         </p>
       ))}
       {actions.map((action) => (
-        <p key={action.id} className="rounded-md bg-ok-bg px-2 py-1 text-ok">
-          Ran {action.operation}: {action.title} (authorized by {action.authorized_by}){" "}
-          <ExternalLink action={action} />
-        </p>
+        <div key={action.id}>
+          <p className="rounded-md bg-ok-bg px-2 py-1 text-ok">
+            Ran {action.operation}: {action.title} (authorized by {action.authorized_by}){" "}
+            <ExternalLink action={action} />
+          </p>
+          {action.operation === "file_ticket" && <TicketFix actionId={action.id} />}
+        </div>
       ))}
     </div>
   );

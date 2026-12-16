@@ -1,0 +1,119 @@
+{
+  "content": {
+    "meeting_id": "M-DEMO-FIX",
+    "meeting_type": "bug triage",
+    "meeting_date": "2026-12-15",
+    "meeting_weekday": "Tuesday",
+    "meeting_timezone": "America/New_York",
+    "segments": [
+      {
+        "segment_id": "M-DEMO-FIX-S01",
+        "speaker_id": "E03",
+        "speaker": "Priya Nair",
+        "text": "Okay, triage. Maya, you had something from support about cart totals?"
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S02",
+        "speaker_id": "E01",
+        "speaker": "Maya Chen",
+        "text": "Yeah. Customers are getting charged a cent less than the receipt preview on some orders. I traced it to total() in cart.py, in the kangaroo-fix-test repo. It chops off everything after the second decimal instead of rounding."
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S03",
+        "speaker_id": "E08",
+        "speaker": "Marcus Bell",
+        "text": "Wait, so it's off on every order, or just some?"
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S04",
+        "speaker_id": "E01",
+        "speaker": "Maya Chen",
+        "text": "Just some. Easiest repro: one item at nineteen ninety-nine with the 8.25 percent tax rate. The real amount is 21.639, so it should be 21.64, and total() returns 21.63. Even simpler, a single 29 cent item with no tax comes back as 28 cents."
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S05",
+        "speaker_id": "E03",
+        "speaker": "Priya Nair",
+        "text": "Right, and the docstring says to the cent. The finance spec is round half up to the nearest cent, same as the receipt preview. So expected is nearest cent, actual is always down."
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S06",
+        "speaker_id": "E08",
+        "speaker": "Marcus Bell",
+        "text": "Is that the old subtotal ticket? CHK-497 or something?"
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S07",
+        "speaker_id": "E01",
+        "speaker": "Maya Chen",
+        "text": "No, CHK-497 was subtotal ignoring quantities on bundles, and it's closed. subtotal() is fine here, it's only the rounding in total()."
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S08",
+        "speaker_id": "E08",
+        "speaker": "Marcus Bell",
+        "text": "Got it. Totally unrelated, but whoever brought the clementines to the kitchen, thank you."
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S09",
+        "speaker_id": "E01",
+        "speaker": "Maya Chen",
+        "text": "Ha, that was me. Okay, Kangaroo, file a defect ticket for checkout: cart total() rounds down instead of to the nearest cent. Expected round half up to the cent, actual it truncates. Repro is 19.99 at 8.25 percent tax gives 21.63 instead of 21.64, and a 29 cent item gives 28 cents."
+      },
+      {
+        "segment_id": "M-DEMO-FIX-S10",
+        "speaker_id": "E03",
+        "speaker": "Priya Nair",
+        "text": "Sounds right to me. I'll approve it once it's drafted."
+      }
+    ],
+    "candidate_action": "File a defect ticket: Component: checkout. Title: Cart total() rounds down instead of to the nearest cent. Expected: total() in cart.py returns the subtotal plus tax rounded half up to the nearest cent, as its docstring and the finance spec state. Actual: total() truncates to the cent, so some totals are one cent low. Reproduction: total([(19.99, 1)], tax_rate=0.0825) returns 21.63 instead of 21.64; total([(0.29, 1)]) returns 0.28 instead of 0.29. Linked context: CHK-497 (closed, different behavior).",
+    "evidence": {
+      "roster": {
+        "E01": {
+          "name": "Maya Chen",
+          "role": "engineer",
+          "component": "checkout",
+          "owner_of": null,
+          "tz": "America/New_York",
+          "hours": "09:00-17:00"
+        },
+        "E03": {
+          "name": "Priya Nair",
+          "role": "engineer",
+          "component": "checkout",
+          "owner_of": "checkout",
+          "tz": "America/New_York",
+          "hours": "09:00-17:00"
+        },
+        "E08": {
+          "name": "Marcus Bell",
+          "role": "engineer",
+          "component": "jobs",
+          "owner_of": null,
+          "tz": "America/New_York",
+          "hours": "09:00-17:00"
+        }
+      },
+      "tickets": [
+        {
+          "id": "CHK-497",
+          "component": "checkout",
+          "status": "closed",
+          "title": "Subtotal ignores quantity for bundled items",
+          "summary": "Bundles were counted once regardless of quantity. Fixed and closed."
+        },
+        {
+          "id": "CHK-531",
+          "component": "checkout",
+          "status": "open",
+          "title": "Promo pill overlaps the order total on small screens",
+          "summary": "Layout issue in the checkout summary on narrow viewports."
+        }
+      ],
+      "duplicate_search": "Searched open tickets in checkout for 'cart total rounding / off by one cent / truncates': 0 matching open tickets. Closest results: CHK-497 (closed; subtotal ignored bundle quantities) and CHK-531 (open; promo pill layout, unrelated).",
+      "specification": "Finance pricing spec, section 3.2: order totals (subtotal plus tax) are rounded half up to the nearest cent. The receipt preview follows this rule. cart.py total() docstring: \"Subtotal plus tax, in dollars, to the cent.\"",
+      "reproduction_log": "Repo josh-torre/kangaroo-fix-test, main. python -c \"from cart import total; print(total([(19.99, 1)], tax_rate=0.0825), total([(0.29, 1)]))\" printed: 21.63 0.28 (expected 21.64 0.29). Reproduced on 3 of 3 runs."
+    }
+  }
+}

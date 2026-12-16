@@ -114,3 +114,21 @@ class StartLiveMeeting(BaseModel):
 class NewSegment(BaseModel):
     speaker: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class RepoSettingsView(BaseModel):
+    # owner/name, or None when no repository is set.
+    repo: str | None
+    base_branch: str | None
+    updated_by: str
+    # Server settings ticket fixes still need (e.g. GITHUB_APP_ID); empty when ready.
+    missing: list[str]
+    # Where to install Kangaroo's GitHub App on a repo; None without GITHUB_APP_SLUG.
+    install_url: str | None
+
+
+class RepoSettingsUpdate(BaseModel):
+    # owner/name or a github.com URL.
+    repo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    # Blank: the repository's default branch.
+    base_branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""

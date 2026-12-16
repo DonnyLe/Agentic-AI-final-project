@@ -36,7 +36,7 @@ from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ValidationError
 
-from kangaroo.config import Role, Settings
+from kangaroo.config import RUN_ROLES, Role, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,8 @@ class OpenAICompatibleModels:
         }
 
     def model_names(self) -> dict[str, str]:
-        return {role.value: self.settings.model_for(role) for role in Role}
+        """The models a case run uses (the fixer isn't one of them)."""
+        return {role.value: self.settings.model_for(role) for role in RUN_ROLES}
 
     def for_role(self, role: Role) -> BaseChatModel:
         return self._clients[role]
