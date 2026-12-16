@@ -28,7 +28,14 @@ class IntakeResult(BaseModel):
         description="Full names of the people who proposed or asked for this action."
     )
     cited_segment_ids: list[str] = Field(
-        description="Segment IDs that contain the request or decision."
+        description="Segment IDs where someone proposes, asks for or agrees to this action."
+    )
+    proposed_in_meeting: bool = Field(
+        default=True,
+        description=(
+            "False when no transcript line shows anyone proposing, asking for or agreeing to "
+            "this action, for example when the issue it names never comes up."
+        ),
     )
     third_party_dependency: str | None = Field(
         default=None,
