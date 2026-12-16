@@ -17,14 +17,22 @@ import { useAutoAsk } from "@/screens/meeting/useAutoAsk.ts";
 import { useMeetingActivity } from "@/screens/meeting/useMeetingActivity.ts";
 
 interface MeetingScreenProps {
+  meeting: Meeting | null;
+  onMeeting: (meeting: Meeting | null) => void;
   cases: CaseSummary[];
   rules: Rule[];
   onDecided: () => void;
   onActivity: (activity: AgentActivity) => void;
 }
 
-export function MeetingScreen({ cases, rules, onDecided, onActivity }: MeetingScreenProps) {
-  const [meeting, setMeeting] = useState<Meeting | null>(null);
+export function MeetingScreen({
+  meeting,
+  onMeeting,
+  cases,
+  rules,
+  onDecided,
+  onActivity,
+}: MeetingScreenProps) {
   const [inCall, setInCall] = useState(false);
   const [people, setPeople] = useState(readPeople);
   const [autoAsk, setAutoAsk] = useState(readAutoAsk);
@@ -55,7 +63,7 @@ export function MeetingScreen({ cases, rules, onDecided, onActivity }: MeetingSc
       api.meetings.end(meeting.id).catch(() => undefined);
     }
 
-    setMeeting(null);
+    onMeeting(null);
   };
 
   return (
@@ -82,7 +90,7 @@ export function MeetingScreen({ cases, rules, onDecided, onActivity }: MeetingSc
       </TopBar>
       {meeting === null ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <Setup cases={cases} onStart={setMeeting} />
+          <Setup cases={cases} onStart={onMeeting} />
         </div>
       ) : (
         <>
