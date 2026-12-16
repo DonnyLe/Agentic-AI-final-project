@@ -4,7 +4,7 @@ import { ApiError, api } from "@/api/client.ts";
 import type { Approvers } from "@/api/types.ts";
 import { INPUT } from "@/components/classes.ts";
 import { ErrorBanner } from "@/components/ErrorBanner.tsx";
-import { readReviewer, rememberReviewer } from "@/components/review/reviewer.ts";
+import { rememberReviewer } from "@/components/review/reviewer.ts";
 import { type RecordDecision, useVoiceApproval } from "@/hooks/useVoiceApproval.ts";
 import { pickDecider } from "@/screens/meeting/approvers.ts";
 import { RoomContext } from "@/screens/meeting/room.ts";
@@ -13,10 +13,17 @@ interface VoiceControlsProps {
   evaluationId: string;
   approvers: Approvers;
   onEnded: () => void;
+  /** The name to start with: someone who may decide this, or empty. */
+  initialName: string;
 }
 
-export function VoiceControls({ evaluationId, approvers, onEnded }: VoiceControlsProps) {
-  const [name, setName] = useState(readReviewer);
+export function VoiceControls({
+  evaluationId,
+  approvers,
+  onEnded,
+  initialName,
+}: VoiceControlsProps) {
+  const [name, setName] = useState(initialName);
   const room = useContext(RoomContext);
   const { autoDone, meetingId, setInCall } = room;
   const auto = room.autoTarget === evaluationId;

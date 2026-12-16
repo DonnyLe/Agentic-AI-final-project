@@ -49,3 +49,14 @@ export function whoMayDecide(approvers: Approvers): string {
 
   return `Can decide: ${approvers.names.join(", ")} (${approvers.rule}).`;
 }
+
+/**
+ * The name to start the card's name boxes with: the saved name if that person may decide,
+ * otherwise the only person who may, otherwise nobody.
+ */
+export function suggestedDecider(approvers: Approvers, people: string[], saved: string): string {
+  const pool = eligibleAmong(approvers, approvers.names ?? people);
+  const remembered = pool.find((person) => samePerson(person, saved));
+
+  return remembered ?? (pool.length === 1 ? (pool[0] ?? "") : "");
+}
