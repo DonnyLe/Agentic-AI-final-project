@@ -1,4 +1,23 @@
-"""Deterministic checks and decision assembly: the LLM proposes, code decides what stands."""
+"""Deterministic checks and decision assembly: the LLM proposes, code decides what stands.
+
+Architecture
+------------
+    _outcome() builds the tables RULE_OUTCOMES (rule id --> action), _PROCEED (tier --> action)
+
+    [adjudicator.py]
+        +--> check_adjudication()     rule ids exist, belong to the tier, fit the verdict
+        +--> approver_is_proposer() --> name_key()
+        +--> decide()
+        |       +--> needs_review()            verdict needs_review / needs_evidence
+        |       +--> add_flag(FLAG_PROHIBITED_REQUEST)   when R4.3 is broken
+        |       +--> proposed_action_for() --> most restrictive of RULE_OUTCOMES, else _PROCEED
+        +--> needs_review()           answer failed the checks twice
+
+    [supervisor.escalate, state.guarded] --> needs_review() --> Decision(NEEDS_REVIEW)
+    [agent nodes, state.py]              --> add_flag() with the FLAG_* constants
+    [review.py, live/approvers.py]       --> same_person() --> name_key()
+    [live/approvers.py]                  --> APPROVERS
+"""
 
 from kangaroo.models.agent_io import AdjudicatorOutput
 from kangaroo.models.case import Tier

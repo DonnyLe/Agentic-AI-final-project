@@ -1,4 +1,33 @@
-"""Runs a meeting: transcript in, actions detected and checked as ordinary runs, prompts out."""
+"""Runs a meeting: transcript in, actions detected and checked as ordinary runs, prompts out.
+
+Architecture
+------------
+    Starting and feeding a meeting  ([api/routes/meetings.py] calls these)
+       start_replay()  ReplaySource over a stored case's transcript
+       start_live()    QueueSource on blank_case() or _as_live(stored case)
+           both --> _start() --(asyncio task)--> _run()   (below)
+       push() / set_participants() / end() --> _open_source() --> QueueSource
+       get(), has_run(): read state;  board() --> repo.list_actions() --> filed_tickets()
+       [app.py shutdown] --> shutdown() --> cancels the tasks, wait_all()
+
+    Each meeting's background task
+       _run(): async for each segment in source.segments(), _emit("segment")
+         |   every `detect_every` lines (one pass at a time, see _detection_due()),
+         |   and once more after the source ends:
+         v
+       _detect_safely() --> _detect() --> detect_actions() --> [LLM, Role.DETECTOR]
+         v   for each new action
+       _save_case()   save a new custom case from the recent lines
+         |            (blank board: board() --> board_evidence() fills its evidence)
+         v   _emit("detected")
+       _start_check() --> RunService.start(queue=True)  [ai/agents/runner.py]
+         v   one watcher task per run
+       _watch() --> _finished(): poll repo.get_evaluation() until the run stops
+         --> _outcome_event() (voice_ok from can_use_voice())
+         --> _emit("prompt" | "settled" | "run_failed")
+
+    Every _emit() appends a MeetingEvent to MeetingState.events; the SSE route streams them.
+"""
 
 import asyncio
 import logging

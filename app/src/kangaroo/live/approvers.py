@@ -1,4 +1,25 @@
-"""Who may approve a run, named in code from the policy's tier table and the case's evidence."""
+"""Who may approve a run, named in code from the policy's tier table and the case's evidence.
+
+Architecture
+------------
+    [api/routes/meetings.py]   [api/routes/voice.py]
+               |                        |
+               +-----------+------------+
+                           v
+    load_approvers() --> repo.get_case() --> [Postgres]   (the case's evidence)
+          |
+          v
+    approvers_for() --> guards.APPROVERS[tier]   (no rule -> anyone but a proposer)
+          |
+          +--> _roster(evidence)
+          +--> _FITS[tier]: T2 _engineers() | T3 _attendees() | T4 _owners()
+          +--> _unique() --> guards.same_person()
+          v
+    Approvers(rule, names, proposers)
+          .proposed() / .allows() / .among()   <-- the routes gate who may decide
+
+    spoken_names()  <-- [api/routes/voice.py]   ("Tom, Priya or Sam")
+"""
 
 from collections.abc import Iterable
 from typing import Any

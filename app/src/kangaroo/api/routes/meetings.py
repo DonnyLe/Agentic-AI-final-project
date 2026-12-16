@@ -1,4 +1,29 @@
-"""Meeting routes: replayed and live meetings, their board, and decisions on their runs."""
+"""Meeting routes: replayed and live meetings, their board, and decisions on their runs.
+
+Architecture
+------------
+    [frontend]   all paths under /api; MS = MeetingService (live/meetings.py)
+       |
+       +--> POST /meetings            start_meeting()      --> MS.start_replay()
+       +--> POST /meetings/live       start_live_meeting() --> MS.start_live()
+       |
+       |    _live_meeting(): MeetingNotFoundError -> 404, MeetingClosedError -> 409
+       +--> POST /meetings/{id}/segments      add_segment()      --> MS.push()
+       +--> PUT  /meetings/{id}/participants  set_participants() --> MS.set_participants()
+       +--> POST /meetings/{id}/end           end_meeting()      --> MS.end()
+       |
+       |    _meeting(): MS.get(), 404 if unknown
+       +--> GET  /meetings/{id}          get_meeting()    --> MeetingState
+       +--> GET  /meetings/{id}/board    get_board()      --> MS.board()
+       +--> GET  /meetings/{id}/events   meeting_events()
+       |        --> SSE loop: send new meeting.events every 0.25s until not running
+       |
+       |    _run_approvers(): _meeting(), repo.get_evaluation(), MS.has_run(),
+       |                      approvers.load_approvers()
+       +--> GET  /meetings/{id}/runs/{eval_id}/approvers  get_approvers() --> _run_approvers()
+       +--> POST /meetings/{id}/runs/{eval_id}/decision   decide() --> _run_approvers()
+                --> Approvers.allows() (else _refusal() -> 409) --> ReviewService.decide()
+"""
 
 import asyncio
 import uuid

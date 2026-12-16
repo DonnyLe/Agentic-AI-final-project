@@ -1,4 +1,19 @@
-"""Where a meeting's transcript comes from. A Zoom adapter would implement the same protocol."""
+"""Where a meeting's transcript comes from. A Zoom adapter would implement the same protocol.
+
+Architecture
+------------
+    [live/meetings.py: MeetingService]
+       start_replay() --> ReplaySource(stored segments)
+       start_live()   --> QueueSource()
+       push()         --> QueueSource.add() --> speaker_id() --> asyncio.Queue
+       end()          --> QueueSource.close() --> asyncio.Queue  (None = end marker)
+       _run()         --> TranscriptSource.segments()   (async for, until the source ends)
+                             |
+                             +--> ReplaySource: sleep delay_seconds, yield the next segment
+                             +--> QueueSource: await queue.get() until None
+
+    speaker_id() is also used by live/board.py roster_of().
+"""
 
 import asyncio
 from collections.abc import AsyncIterator, Sequence

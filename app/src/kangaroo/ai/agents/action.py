@@ -3,6 +3,20 @@
 It sees the decision and the candidate action, and has no tools. The write tool
 (kangaroo.ai.tools.actions) runs only from code: automatically for T1 notes and
 refusal logs, and otherwise only after a reviewer approves.
+
+Architecture
+------------
+    [graph.py] after_adjudicator() (violation / no_violation) --> make_action() --> action()
+        |
+        +--> action_messages(decision, candidate action)
+        |       --> structured_call() --(ActionDraft)--> [LLM, Role.ACTION]
+        +--> fallback_draft()   if the LLM call fails
+        +--> emit(ACTION)
+        v
+    {"decision"} with proposed_action.draft --> END
+
+    Later, review.execute() runs the draft: from runner.py when no approval is needed,
+    otherwise from ReviewService.approve() once a reviewer approves.
 """
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage

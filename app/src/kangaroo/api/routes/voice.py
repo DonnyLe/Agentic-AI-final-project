@@ -1,4 +1,21 @@
-"""Voice approval route: start a spoken session for a run waiting for a reviewer."""
+"""Voice approval route: start a spoken session for a run waiting for a reviewer.
+
+Architecture
+------------
+    [frontend meeting page]
+          |
+          v
+    POST /api/voice/session   start_session()
+          |  VoiceDep: voice_config() --> app.state.voice   (503 if not set up)
+          +--> repo.get_evaluation()                        404 if missing
+          +--> voice.can_use_voice()                        409 if not awaiting approval
+          +--> approvers.load_approvers() --> Approvers.among(body.approvers)
+          |        none allowed --> _refusal() --> 409
+          +--> repo.get_case()                              (candidate_action)
+          +--> voice.signed_url() --> [ElevenLabs API]      502 on VoiceUnavailableError
+          v
+    VoiceSession(signed_url, voice.spoken_variables(..., spoken_names(allowed)))
+"""
 
 from typing import Annotated
 

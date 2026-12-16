@@ -1,4 +1,28 @@
-"""Read-only evidence tools over one case's evidence snapshot, whose keys vary across cases."""
+"""Read-only evidence tools over one case's evidence snapshot, whose keys vary across cases.
+
+Architecture
+------------
+    [ai/agents/evidence.py node]              [ai/agents/adjudicator.py]
+            |                                         |
+            v                                         v
+    build_evidence_tools(case)           EvidenceView(case).approver_names()
+            |                                         |
+            |  8 closures, each wrapped by _tool()    +--> roster(), approvals(),
+            |  into a StructuredTool:                      _approver_name()
+            |    search_tickets   get_ticket   verify_dependency   get_team_roster
+            |    get_transcript_segments   check_availability   get_code_change
+            |    get_other_evidence
+            v
+    closure --> EvidenceView accessors --> _normalize_ticket(), _first_present(), _pick()
+            |   (search_tickets also scores keyword overlap with words())
+            v
+    untrusted(source, content) --> find_injection()  [ai/tools/injection.py]
+            |
+            v
+    framed JSON string --> back to the evidence LLM as the tool result
+
+    [live/board.py] --> words()
+"""
 
 import json
 import re

@@ -10,6 +10,20 @@ intake ─► precedent_search ─► supervisor ─┬─ gather ─► evidenc
                                  └──── needs_evidence ─────────┘  (once, while rounds remain)
 
 Every loop has a limit in code, and a failing node or running out of rounds ends in `needs_review`.
+
+Architecture
+------------
+    The node graph is drawn above; this shows the code that builds and runs it.
+
+    [app.py, evaluation/run.py, evaluation/learning.py]
+        --> build_graph(models, policy, precedents) --> StateGraph(RunState).compile()
+              nodes:  make_<node>() from <node>.py (escalate: supervisor.make_escalate())
+              edges:  after_intake/_supervisor/_evidence/_adjudicator() read RunState
+
+    [ai/agents/runner.py RunService._run(), evaluation/run.py run_outcome()]
+        --> stream_run(graph, case) --> graph.astream() --> [LangGraph]
+              yields each TraceEvent (the "custom" stream, written by state.emit()),
+              then one RunOutcome built from the final "values" state
 """
 
 from collections.abc import AsyncIterator

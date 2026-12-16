@@ -3,6 +3,24 @@
 Local dev reads app/.env. With KANGAROO_ENV=prod, app/.env.prod is read instead,
 for running migrations against the deployed (Neon) database.
 Real environment variables always win over either file.
+
+Architecture
+------------
+    [app.py, seed.py, evaluation/*]
+          |                   |
+          v                   v
+    get_settings()      setup_logging() --> RichHandler on the root and uvicorn loggers
+    (lru_cache)
+          |
+          v
+    Settings() <-- env vars + ENV_FILE (.env, or .env.prod when KANGAROO_ENV=prod)
+      |
+      +-- model_for(Role)           KANGAROO_MODEL_<ROLE>, else kangaroo_model_default
+      +-- async_database_url        DATABASE_URL rewritten for psycopg
+
+    consumers: [ai/llm.py] OpenAICompatibleModels reads llm_base_url, openrouter_api_key,
+               llm_requests_per_minute and model_for();
+               [app.py, seed.py] pass async_database_url to make_engine() [db/postgres.py]
 """
 
 import logging

@@ -1,4 +1,25 @@
-"""Evidence agent: calls the evidence tools for the supervisor's tasks, then reports findings."""
+"""Evidence agent: calls the evidence tools for the supervisor's tasks, then reports findings.
+
+Architecture
+------------
+    [graph.py] supervisor --(gather_evidence)--> make_evidence() --> evidence()
+                                                         (wrapped by state.guarded)
+        |
+        +--> build_evidence_tools(case)   [ai/tools/evidence.py]
+        +--> evidence_messages() --> prompts.render_case()
+        +--> loop, at most MAX_TOOL_STEPS (stops when the reply has no tool calls):
+        |       bound.ainvoke() --(tool_calls)--> [LLM, Role.EVIDENCE + tools, with_retries]
+        |       _run_round()
+        |         +--> _call_key()          dedupe against calls already made
+        |         +--> _run_tool() x N      new calls run together --> tool.ainvoke()
+        |         +--> _repeat_message()    note instead of rerunning a repeated call
+        |         +--> _result_message() --> _injection_in()   (tool output flagged it?)
+        |       any flagged result --> guards.add_flag(FLAG_POSSIBLE_INJECTION)
+        +--> findings_messages() --> structured_call() --(EvidenceReport)--> [LLM]
+        +--> emit(FINDINGS)
+        v
+    {"findings", "rounds" + 1, "evidence_request": None, "flags"} --> graph: supervisor
+"""
 
 import asyncio
 import json

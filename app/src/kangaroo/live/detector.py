@@ -1,4 +1,17 @@
-"""Finds follow-up actions that someone proposes during a meeting, as it happens."""
+"""Finds follow-up actions that someone proposes during a meeting, as it happens.
+
+Architecture
+------------
+    [live/meetings.py: MeetingService._detect()]
+                 |  (recent segments, known actions)
+                 v
+    detect_actions() --> detector_messages()   (system prompt + UNTRUSTED, transcript)
+          |
+          +--> structured_call(models.for_role(Role.DETECTOR), DetectorOutput) --> [LLM]
+          +--> normalize()   drop blanks and repeats of `known`
+          v
+    list[DetectedAction] --> back to MeetingService
+"""
 
 import logging
 from collections.abc import Sequence

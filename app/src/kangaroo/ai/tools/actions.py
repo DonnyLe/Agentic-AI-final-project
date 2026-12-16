@@ -3,6 +3,16 @@
 No LLM is bound to this tool. Code calls it automatically for T1 notes and refusal
 logs, and otherwise only after a reviewer approves the exact proposal. The operation
 set has no merge, close, delete or permission change, so no approval can trigger one.
+
+Architecture
+------------
+    [review.py] execute()
+        --> build_action_tool(repo, evaluation_id, authorized_by)
+              = StructuredTool "perform_action" (args: PerformActionInput)
+        --> tool.ainvoke() --> perform_action(operation, title, body)
+              +-- HOLD_FOR_REVIEW --> error JSON, nothing written
+              +-- any other op    --> repo.add_action() --> [Postgres / in-memory repo]
+                                        --> ActionRecord JSON back to execute()
 """
 
 import json

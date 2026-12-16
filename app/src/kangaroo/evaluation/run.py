@@ -8,6 +8,30 @@ the case closes or waits for a reviewer; nobody reviews, so no action runs.
 
 Rows already in eval/results.csv are skipped, so an interrupted run picks up where
 it stopped.
+
+Architecture
+------------
+    [mise eval:run] python -m kangaroo.evaluation.run
+            |
+            v
+    cli() --> main()
+                |
+                +--> seeded_store() --> seed.add_seed_precedents() --> [Workers AI]
+                |        --(InMemoryRepository)--> PrecedentIndex --> graph.build_graph()
+                +--> results.read_results() <-- [eval/results.csv]   (resume)
+                +--> _pending_runs()   (unsaved rows; --rerun-outages retries OUTAGE_RE)
+                +--> _run_one() x N, at most --concurrency at once
+                |        |
+                |        +--> Evaluator.run() --> Evaluator._attempt()
+                |        |        kangaroo: run_outcome() --> graph.stream_run() --> [LLM]
+                |        |                  outcome_fields()
+                |        |        baseline: baseline.run_baseline() --> [LLM]
+                |        +--(ResultRow)--> _Progress.save() --> results.write_results()
+                |                                                   --> [eval/results.csv]
+                +--> _write_meta() --> commit_label() --> _git() --> [git]
+                         --> [eval/run_meta.json]
+
+    learning.py reuses run_outcome(), outcome_fields(), OUTAGE_RE and commit_label().
 """
 
 import argparse
