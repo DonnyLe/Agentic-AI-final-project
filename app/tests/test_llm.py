@@ -5,7 +5,13 @@ from fakes import ScriptedChatModel, structured, tool_reply
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel
 
-from kangaroo.ai.llm import StructuredOutputError, parse_json_reply, structured_call
+from kangaroo.ai.llm import (
+    OpenAICompatibleModels,
+    StructuredOutputError,
+    parse_json_reply,
+    structured_call,
+)
+from kangaroo.config import Role, Settings
 
 
 class Answer(BaseModel):
@@ -15,6 +21,14 @@ class Answer(BaseModel):
 
 PROMPT = [HumanMessage("What is the capital of France?")]
 PARIS = Answer(answer="Paris", confidence="high")
+
+
+@pytest.mark.parametrize(("setting", "sent"), [("", None), ("none", "none")])
+def test_reasoning_effort_is_sent_only_when_set(setting: str, sent: str | None) -> None:
+    settings = Settings(_env_file=None, openrouter_api_key="k", llm_reasoning_effort=setting)
+    model = OpenAICompatibleModels(settings).for_role(Role.DETECTOR)
+
+    assert model._default_params.get("reasoning_effort") == sent
 
 
 async def test_uses_the_tool_call_when_present() -> None:

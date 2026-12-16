@@ -50,6 +50,8 @@ class RunService:
         self.precedents = precedents
         self._slots = asyncio.Semaphore(max_concurrent)
         self._waiting_or_running = 0
+        # Runs waiting for a free slot (batch and meeting runs queue).
+        self._queued: set[uuid.UUID] = set()
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def start(
@@ -89,6 +91,10 @@ class RunService:
 
         return evaluation_id
 
+    def is_queued(self, evaluation_id: uuid.UUID) -> bool:
+        """True while the run waits for a free slot, before any agent has started on it."""
+        return evaluation_id in self._queued
+
     def _spawn(
         self,
         evaluation_id: uuid.UUID,
@@ -97,6 +103,7 @@ class RunService:
         source_case_id: str | None,
     ) -> None:
         self._waiting_or_running += 1
+        self._queued.add(evaluation_id)
         task = asyncio.create_task(self._run(evaluation_id, stored, user_id, source_case_id))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -118,6 +125,8 @@ class RunService:
 
         try:
             async with self._slots:
+                self._queued.discard(evaluation_id)
+
                 async for item in stream:
                     if isinstance(item, TraceEvent):
                         seq += 1
@@ -134,6 +143,7 @@ class RunService:
             )
             await self.repo.fail_evaluation(evaluation_id, message)
         finally:
+            self._queued.discard(evaluation_id)
             self._waiting_or_running -= 1
 
     async def _finish(

@@ -4,6 +4,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, JsonValue
@@ -33,7 +34,18 @@ MAX_MEETINGS = 50
 
 type MeetingStatus = Literal["running", "done", "failed"]
 type EventKind = Literal[
-    "segment", "detected", "checking", "prompt", "settled", "run_failed", "notice", "done", "failed"
+    "segment",
+    "scanning",
+    "scanned",
+    "detected",
+    "checking",
+    "started",
+    "prompt",
+    "settled",
+    "run_failed",
+    "notice",
+    "done",
+    "failed",
 ]
 
 
@@ -49,6 +61,8 @@ class MeetingEvent(BaseModel):
     seq: int
     kind: EventKind
     data: dict[str, JsonValue]
+    # When it happened, so the room can show how long a step has been running.
+    at: str = ""
 
 
 class MeetingState(BaseModel):
@@ -206,7 +220,14 @@ class MeetingService:
 
     @staticmethod
     def _emit(meeting: MeetingState, kind: EventKind, **data: JsonValue) -> None:
-        meeting.events.append(MeetingEvent(seq=len(meeting.events) + 1, kind=kind, data=data))
+        meeting.events.append(
+            MeetingEvent(
+                seq=len(meeting.events) + 1,
+                kind=kind,
+                data=data,
+                at=datetime.now(UTC).isoformat(),
+            )
+        )
 
     async def _run(
         self, meeting: MeetingState, stored: StoredCase, source: TranscriptSource
@@ -265,12 +286,30 @@ class MeetingService:
         known: list[str],
         watchers: list[asyncio.Task[None]],
     ) -> None:
-        """One bad detection pass (a flaky model, a full queue) shouldn't end the meeting."""
+        """One bad detection pass (a flaky model, a full queue) shouldn't end the meeting.
+
+        `scanning` and `scanned` bracket the detector call, so the room can show that it is
+        reading the transcript, and for how long, rather than look stuck.
+        """
+        recent = list(heard[-self.window :])
+        scan = sum(event.kind == "scanning" for event in meeting.events) + 1
+        self._emit(
+            meeting,
+            "scanning",
+            scan=scan,
+            first_segment=recent[0].segment_id if recent else "",
+            last_segment=recent[-1].segment_id if recent else "",
+            lines=len(recent),
+        )
+
         try:
-            await self._detect(meeting, stored, heard, known, watchers)
+            found = await self._detect(meeting, stored, heard, known, watchers)
         except Exception as error:
             logger.warning("meeting %s: detection failed", meeting.id, exc_info=True)
+            self._emit(meeting, "scanned", scan=scan, found=0, error=str(error))
             self._emit(meeting, "notice", message=f"Couldn't check the last lines: {error}")
+        else:
+            self._emit(meeting, "scanned", scan=scan, found=found, error="")
 
     async def _detect(
         self,
@@ -279,15 +318,19 @@ class MeetingService:
         heard: Sequence[Segment],
         known: list[str],
         watchers: list[asyncio.Task[None]],
-    ) -> None:
+    ) -> int:
+        """Start a check for each new action in the recent lines; returns how many."""
         recent = list(heard[-self.window :])
+        actions = await detect_actions(self.models, recent, known)
 
-        for found in await detect_actions(self.models, recent, known):
+        for found in actions:
             action = found.candidate_action
             known.append(action)
             case = await self._save_case(meeting, stored, recent, heard, action)
             self._emit(meeting, "detected", case_id=case.id, action=action)
             watchers.append(await self._start_check(meeting, case, action))
+
+        return len(actions)
 
     async def _save_case(
         self,
@@ -336,7 +379,7 @@ class MeetingService:
         base = {"evaluation_id": str(evaluation_id), "case_id": case.id, "action": action}
 
         try:
-            evaluation = await self._finished(evaluation_id)
+            evaluation = await self._finished(meeting, evaluation_id, base)
         except TimeoutError:
             self._emit(meeting, "run_failed", message="The check timed out.", **base)
 
@@ -352,9 +395,18 @@ class MeetingService:
         kind, data = _outcome_event(evaluation)
         self._emit(meeting, kind, **data, **base)
 
-    async def _finished(self, evaluation_id: uuid.UUID) -> EvaluationRecord | None:
+    async def _finished(
+        self, meeting: MeetingState, evaluation_id: uuid.UUID, base: dict[str, JsonValue]
+    ) -> EvaluationRecord | None:
+        """Wait for the run to end, saying `started` once it leaves the queue for a slot."""
+        started = False
+
         async with asyncio.timeout(self.run_timeout_seconds):
             while True:
+                if not started and not self.runs.is_queued(evaluation_id):
+                    started = True
+                    self._emit(meeting, "started", **base)
+
                 evaluation = await self.repo.get_evaluation(evaluation_id)
 
                 if evaluation is not None and evaluation.status != "running":
