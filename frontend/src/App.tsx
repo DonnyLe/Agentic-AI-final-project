@@ -9,6 +9,7 @@ import { TokenGate } from "@/components/TokenGate.tsx";
 import { useRoute } from "@/route.ts";
 import { CasesScreen } from "@/screens/cases/CasesScreen.tsx";
 import { MeetingScreen } from "@/screens/meeting/MeetingScreen.tsx";
+import type { Meeting } from "@/screens/meeting/room.ts";
 import { PolicyScreen } from "@/screens/policy/PolicyScreen.tsx";
 import { CaseRoute } from "@/screens/run/CaseRoute.tsx";
 import { RunRoute } from "@/screens/run/RunRoute.tsx";
@@ -24,6 +25,8 @@ export function App() {
   const route = useRoute();
   const [activity, setActivity] = useState<AgentActivity>(IDLE);
   const onActivity = useCallback((next: AgentActivity) => setActivity(next), []);
+  // Kept here, not in the meeting room, so visiting another screen does not lose the meeting.
+  const [meeting, setMeeting] = useState<Meeting | null>(null);
 
   // Refetch the lists whenever the screen changes, so new runs show up.
   const listKey = route.screen === "run" || route.screen === "case" ? "detail" : route.screen;
@@ -75,6 +78,8 @@ export function App() {
         )}
         {route.screen === "meeting" && (
           <MeetingScreen
+            meeting={meeting}
+            onMeeting={setMeeting}
             cases={cases.data ?? []}
             rules={policy.data?.rules ?? []}
             onDecided={reloadRuns}
