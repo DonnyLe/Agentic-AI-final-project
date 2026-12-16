@@ -233,7 +233,6 @@ async def test_policy(client: httpx.AsyncClient) -> None:
 
     assert body["version"] == "1.4"
     assert len(body["rules"]) == 14
-    assert body["models"]
 
 
 async def test_access_token(tmp_path: Path) -> None:

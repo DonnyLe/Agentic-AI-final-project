@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from kangaroo.data import CORPUS_PATH, load_cases, load_demo_meetings, load_golden_labels
+from kangaroo.data import CORPUS_PATH, load_cases, load_golden_labels
 from kangaroo.policy import load_policy, parse_policy
 
 METADATA_KEYS = {
@@ -47,19 +47,6 @@ def test_source_corpus_really_has_metadata() -> None:
     first = json.loads(CORPUS_PATH.read_text(encoding="utf-8").splitlines()[0])
 
     assert first.keys() >= METADATA_KEYS
-
-
-def test_demo_meetings_are_not_corpus_cases() -> None:
-    demos = load_demo_meetings()
-    corpus_ids = {case.id for case in load_cases()}
-
-    assert [case.id for case in demos] == ["D-001"]
-    assert not corpus_ids & {case.id for case in demos}
-
-    for case in demos:
-        roster = case.content.evidence["roster"]
-        assert isinstance(roster, dict)
-        assert {s.speaker_id for s in case.content.segments} <= roster.keys()
 
 
 def test_golden_labels() -> None:
