@@ -33,6 +33,7 @@ export function AgentPanel({ activity }: { activity: AgentActivity }) {
             )}
           </span>
         </div>
+        {activity.detail && <p className="mt-1 text-[11px] text-cream/70">{activity.detail}</p>}
         <ol className="mt-3 space-y-1 rounded-lg bg-forest-2/45 px-2.5 py-2 font-mono text-[11px]">
           {AGENT_STEPS.map((step) => {
             const current = activity.running && step === activity.active;

@@ -204,10 +204,17 @@ interface RunRef {
 }
 
 /** Mirrors MeetingEvent in app/src/kangaroo/live/meetings.py. */
-export type MeetingEvent =
+export type MeetingEvent = (
   | { seq: number; kind: "segment"; data: Segment }
+  | {
+      seq: number;
+      kind: "scanning";
+      data: { scan: number; first_segment: string; last_segment: string; lines: number };
+    }
+  | { seq: number; kind: "scanned"; data: { scan: number; found: number; error: string } }
   | { seq: number; kind: "detected"; data: { case_id: string; action: string } }
   | { seq: number; kind: "checking"; data: RunRef }
+  | { seq: number; kind: "started"; data: RunRef }
   | {
       seq: number;
       kind: "prompt";
@@ -222,7 +229,11 @@ export type MeetingEvent =
   | { seq: number; kind: "run_failed"; data: RunRef & { message: string } }
   | { seq: number; kind: "notice"; data: { message: string } }
   | { seq: number; kind: "done"; data: { [key: string]: never } }
-  | { seq: number; kind: "failed"; data: { message: string } };
+  | { seq: number; kind: "failed"; data: { message: string } }
+) & {
+  /** ISO time the server emitted it. */
+  at: string;
+};
 
 export interface VoiceSession {
   signed_url: string;

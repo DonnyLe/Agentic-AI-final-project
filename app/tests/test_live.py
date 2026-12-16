@@ -117,7 +117,19 @@ async def test_meeting_detects_runs_and_prompts_once(live_client: httpx.AsyncCli
     assert len(detected) == 1  # the repeat sightings were deduplicated
     assert len(prompts) == 1
     assert kinds.index("detected") < kinds.index("checking") < kinds.index("prompt")
+    assert kinds.index("checking") < kinds.index("started") < kinds.index("prompt")
     assert kinds[-1] == "done"
+    assert all(e["at"] for e in meeting["events"])
+
+    # Every detector pass is bracketed, so the room can show it reading the transcript.
+    scans = [e["data"] for e in meeting["events"] if e["kind"] == "scanning"]
+    results = [e["data"] for e in meeting["events"] if e["kind"] == "scanned"]
+
+    assert scans
+    assert [s["scan"] for s in scans] == [r["scan"] for r in results]
+    assert kinds.index("scanning") < kinds.index("detected") < kinds.index("scanned")
+    assert sum(r["found"] for r in results) == 1
+    assert all(r["error"] == "" for r in results)
 
     prompt = prompts[0]["data"]
 
@@ -170,7 +182,8 @@ async def test_nothing_detected_means_no_runs(tmp_path: Path) -> None:
         meeting = await wait_for_meeting(client, started.json()["meeting_id"])
 
         assert meeting["status"] == "done"
-        assert [e["kind"] for e in meeting["events"] if e["kind"] != "segment"] == ["done"]
+        quiet = {"segment", "scanning", "scanned"}
+        assert [e["kind"] for e in meeting["events"] if e["kind"] not in quiet] == ["done"]
         assert (await client.get("/api/evaluations")).json() == []
 
 
@@ -188,6 +201,10 @@ async def test_a_detector_failure_is_a_notice_not_the_end(tmp_path: Path) -> Non
         assert kinds.count("segment") == len(K109.content.segments)
         assert "notice" in kinds
         assert kinds[-1] == "done"
+        # The room hears that each pass ended, and why, so it stops showing "reading…".
+        results = [e["data"] for e in meeting["events"] if e["kind"] == "scanned"]
+        assert results
+        assert all(r["error"] and r["found"] == 0 for r in results)
 
 
 async def test_a_slow_run_fails_its_prompt_not_the_meeting(tmp_path: Path) -> None:

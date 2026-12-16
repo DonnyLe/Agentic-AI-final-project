@@ -3,24 +3,27 @@ import { useState } from "react";
 import { api } from "@/api/client.ts";
 import { useApi, useMeetingStream } from "@/api/hooks.ts";
 import type { CaseSummary, Participant, Rule } from "@/api/types.ts";
+import type { AgentActivity } from "@/agentActivity.ts";
 import { TopBar } from "@/components/TopBar.tsx";
 import { KangarooFeed } from "@/screens/meeting/components/KangarooFeed.tsx";
 import { LiveBar } from "@/screens/meeting/components/LiveBar.tsx";
 import { LiveTranscript } from "@/screens/meeting/components/LiveTranscript.tsx";
 import { Setup } from "@/screens/meeting/components/Setup.tsx";
-import { itemsOf, segmentsOf } from "@/screens/meeting/items.ts";
+import { itemsOf, scanOf, segmentsOf } from "@/screens/meeting/items.ts";
 import { readAutoAsk, readPeople, writeAutoAsk, writePeople } from "@/screens/meeting/people.ts";
 import { type Meeting, RoomContext } from "@/screens/meeting/room.ts";
 import { useAnswerer } from "@/screens/meeting/useAnswerer.ts";
 import { useAutoAsk } from "@/screens/meeting/useAutoAsk.ts";
+import { useMeetingActivity } from "@/screens/meeting/useMeetingActivity.ts";
 
 interface MeetingScreenProps {
   cases: CaseSummary[];
   rules: Rule[];
   onDecided: () => void;
+  onActivity: (activity: AgentActivity) => void;
 }
 
-export function MeetingScreen({ cases, rules, onDecided }: MeetingScreenProps) {
+export function MeetingScreen({ cases, rules, onDecided, onActivity }: MeetingScreenProps) {
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [inCall, setInCall] = useState(false);
   const [people, setPeople] = useState(readPeople);
@@ -29,6 +32,7 @@ export function MeetingScreen({ cases, rules, onDecided }: MeetingScreenProps) {
   const stream = useMeetingStream(meeting?.id ?? null);
   const items = itemsOf(stream.events);
   const auto = useAutoAsk(items, meeting?.live === true && autoAsk, inCall);
+  useMeetingActivity(items, scanOf(stream.events), onActivity);
 
   const board = useApi(
     `board:${meeting?.id}`,
@@ -111,6 +115,7 @@ export function MeetingScreen({ cases, rules, onDecided }: MeetingScreenProps) {
               items={items}
               tickets={meeting.blank ? (board.data ?? []) : null}
               rules={rules}
+              ended={stream.ended}
               onDecided={decided}
             />
           </div>
