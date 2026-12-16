@@ -13,6 +13,8 @@ export interface AgentActivity {
   running: boolean;
   visited: ReadonlySet<string>;
   active: string | null;
+  /** A short note on what is going on, e.g. "2 checks · reading transcript". */
+  detail?: string;
 }
 
 export const IDLE: AgentActivity = { running: false, visited: new Set(), active: null };

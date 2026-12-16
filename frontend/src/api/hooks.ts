@@ -110,8 +110,11 @@ export interface MeetingStream {
 
 const MEETING_EVENTS: MeetingEvent["kind"][] = [
   "segment",
+  "scanning",
+  "scanned",
   "detected",
   "checking",
+  "started",
   "prompt",
   "settled",
   "run_failed",

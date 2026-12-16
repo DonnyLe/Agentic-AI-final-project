@@ -2,7 +2,8 @@ import type { BoardTicket, MeetingEvent, Rule } from "@/api/types.ts";
 import { Notice } from "@/components/Notice.tsx";
 import { Board } from "@/screens/meeting/components/Board.tsx";
 import { ItemCard } from "@/screens/meeting/components/ItemCard.tsx";
-import { failureOf, type Item, noticesOf } from "@/screens/meeting/items.ts";
+import { ScanStatus } from "@/screens/meeting/components/ScanStatus.tsx";
+import { failureOf, type Item, noticesOf, scanOf } from "@/screens/meeting/items.ts";
 
 interface KangarooFeedProps {
   events: MeetingEvent[];
@@ -10,11 +11,19 @@ interface KangarooFeedProps {
   /** The team board, for a blank-board meeting; null otherwise. */
   tickets: BoardTicket[] | null;
   rules: Rule[];
+  ended: boolean;
   onDecided: () => void;
 }
 
 /** What Kangaroo has caught and asked about so far. */
-export function KangarooFeed({ events, items, tickets, rules, onDecided }: KangarooFeedProps) {
+export function KangarooFeed({
+  events,
+  items,
+  tickets,
+  rules,
+  ended,
+  onDecided,
+}: KangarooFeedProps) {
   const failure = failureOf(events);
 
   return (
@@ -27,8 +36,10 @@ export function KangarooFeed({ events, items, tickets, rules, onDecided }: Kanga
           <Notice>{message}</Notice>
         </div>
       ))}
-      {items.length === 0 && failure === null && (
-        <p className="text-[13px] text-ink-3">Listening for actions…</p>
+      {failure === null && (
+        <div className="mb-3 rounded-xl border border-line bg-white/70 px-4 py-2.5">
+          <ScanStatus scan={scanOf(events)} ended={ended} />
+        </div>
       )}
       <ul className="space-y-3">
         {items.map((item) => (

@@ -1,6 +1,7 @@
 import type { MeetingEvent, Segment } from "@/api/types.ts";
 
-export type Stage = "detected" | "checking" | "prompt" | "settled" | "failed";
+/** `checking`: waiting for a free agent slot; `running`: the agents are on it. */
+export type Stage = "detected" | "checking" | "running" | "prompt" | "settled" | "failed";
 
 export interface Item {
   caseId: string;
@@ -11,6 +12,8 @@ export interface Item {
   summary: string;
   voiceOk: boolean;
   message: string;
+  /** When the item reached its current stage (ISO), for the elapsed timer. */
+  since: string;
 }
 
 const BLANK: Item = {
@@ -22,25 +25,27 @@ const BLANK: Item = {
   summary: "",
   voiceOk: false,
   message: "",
+  since: "",
 };
 
-type RunEvent = Exclude<MeetingEvent, { kind: "segment" | "done" | "failed" | "notice" }>;
+const MEETING_ONLY = ["segment", "scanning", "scanned", "done", "failed", "notice"] as const;
+
+const MEETING_ONLY_KINDS: ReadonlySet<string> = new Set(MEETING_ONLY);
+
+type RunEvent = Exclude<MeetingEvent, { kind: (typeof MEETING_ONLY)[number] }>;
 
 function isRunEvent(event: MeetingEvent): event is RunEvent {
-  return !(
-    event.kind === "segment" ||
-    event.kind === "done" ||
-    event.kind === "failed" ||
-    event.kind === "notice"
-  );
+  return !MEETING_ONLY_KINDS.has(event.kind);
 }
 
-function applyEvent(previous: Item, event: RunEvent): Item {
+function stageOf(previous: Item, event: RunEvent): Item {
   switch (event.kind) {
     case "detected":
       return previous;
     case "checking":
       return { ...previous, stage: "checking", evaluationId: event.data.evaluation_id };
+    case "started":
+      return { ...previous, stage: "running", evaluationId: event.data.evaluation_id };
     case "prompt":
       return {
         ...previous,
@@ -55,6 +60,12 @@ function applyEvent(previous: Item, event: RunEvent): Item {
     case "run_failed":
       return { ...previous, stage: "failed", message: event.data.message };
   }
+}
+
+function applyEvent(previous: Item, event: RunEvent): Item {
+  const next = stageOf(previous, event);
+
+  return next.stage === previous.stage && previous.since ? next : { ...next, since: event.at };
 }
 
 /** What Kangaroo has done so far, one entry per detected action, in order. */
@@ -87,4 +98,42 @@ export function failureOf(events: MeetingEvent[]): string | null {
   }
 
   return null;
+}
+
+/** The detector's latest pass over the transcript: reading now, or how the last one went. */
+export type Scan =
+  | { state: "none" }
+  | { state: "reading"; scan: number; first: string; last: string; lines: number; since: string }
+  | {
+      state: "read";
+      scan: number;
+      first: string;
+      last: string;
+      lines: number;
+      found: number;
+      error: string;
+    };
+
+export function scanOf(events: MeetingEvent[]): Scan {
+  let scan: Scan = { state: "none" };
+
+  for (const event of events) {
+    if (event.kind === "scanning") {
+      const { scan: number, first_segment: first, last_segment: last, lines } = event.data;
+      scan = { state: "reading", scan: number, first, last, lines, since: event.at };
+    } else if (event.kind === "scanned" && scan.state === "reading") {
+      const { found, error } = event.data;
+      scan = {
+        state: "read",
+        scan: event.data.scan,
+        first: scan.first,
+        last: scan.last,
+        lines: scan.lines,
+        found,
+        error,
+      };
+    }
+  }
+
+  return scan;
 }

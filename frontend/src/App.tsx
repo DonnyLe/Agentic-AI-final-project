@@ -78,6 +78,7 @@ export function App() {
             cases={cases.data ?? []}
             rules={policy.data?.rules ?? []}
             onDecided={reloadRuns}
+            onActivity={onActivity}
           />
         )}
         {route.screen === "policy" && (
