@@ -1,4 +1,5 @@
 import type { Review, SimulatedAction } from "@/api/types.ts";
+import { ExternalLink } from "@/components/ExternalLink.tsx";
 
 /** Past reviews and the writes they caused. */
 export function ReviewHistory({
@@ -30,7 +31,8 @@ export function ReviewHistory({
       ))}
       {actions.map((action) => (
         <p key={action.id} className="rounded-md bg-ok-bg px-2 py-1 text-ok">
-          Ran {action.operation}: {action.title} (authorized by {action.authorized_by})
+          Ran {action.operation}: {action.title} (authorized by {action.authorized_by}){" "}
+          <ExternalLink action={action} />
         </p>
       ))}
     </div>

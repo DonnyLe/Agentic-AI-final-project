@@ -2,8 +2,9 @@
 
 import uuid
 from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from kangaroo.db.records import (
     ActionRecord,
@@ -61,6 +62,8 @@ class PolicyView(BaseModel):
     version: str
     rules: list[Rule]
     markdown: str
+    # Model ID per agent role the server is running with now (not a past run's).
+    models: dict[str, str]
 
 
 class VoiceSessionRequest(BaseModel):
@@ -91,6 +94,21 @@ class StartLiveMeeting(BaseModel):
     # blank board, whose roster is the participants.
     evidence_case_id: str | None = None
     participants: list[Participant] = Field(default_factory=list, max_length=20)
+    # The host's IANA time zone (the browser's), so "tomorrow at 2" means their 2pm.
+    timezone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def known_zone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError(f"Unknown time zone {value!r}.") from error
+
+        return value
 
 
 class NewSegment(BaseModel):

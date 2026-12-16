@@ -41,7 +41,9 @@ export function PromptCard({ item, rules, onDecided }: PromptCardProps) {
   const { evaluation, reviews } = run.data;
 
   if (evaluation.review_status !== "pending") {
-    return <DecidedSummary evaluation={evaluation} review={reviews[0]} />;
+    return (
+      <DecidedSummary evaluation={evaluation} review={reviews[0]} actions={run.data.actions} />
+    );
   }
 
   return (

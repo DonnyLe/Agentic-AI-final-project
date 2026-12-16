@@ -10,6 +10,7 @@ import os
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -69,6 +70,27 @@ class Settings(BaseSettings):
     # Voice approvals (kangaroo.voice). Both must be set, or voice stays off.
     elevenlabs_api_key: SecretStr = SecretStr("")
     elevenlabs_agent_id: str = ""
+
+    # Calendar holds (kangaroo.integrations.google_calendar). "simulated" records holds in
+    # Kangaroo only; "google" creates them on the host's Google Calendar once it's connected.
+    kangaroo_calendar: Literal["simulated", "google"] = "simulated"
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    # Must match a redirect URI on the OAuth client, e.g. the Vite proxy in dev:
+    # http://localhost:5173/api/google/callback
+    google_redirect_uri: str = "http://localhost:5173/api/google/callback"
+    # The narrowest scopes that let the host create events on their own calendar and read
+    # busy/free blocks of calendars shared with them.
+    google_scopes: str = (
+        "openid email https://www.googleapis.com/auth/calendar.events.owned "
+        "https://www.googleapis.com/auth/calendar.events.freebusy"
+    )
+    # Google's sendUpdates for new holds. Policy R3.3 forbids confirmed invitations, so the
+    # default sends none; "all" emails attendees an invitation to the tentative hold.
+    google_send_updates: Literal["none", "all", "externalOnly"] = "none"
+    # Fernet key that encrypts the stored Google refresh token. Generate one with
+    # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    kangaroo_secret_key: SecretStr = SecretStr("")
     kangaroo_max_concurrent_runs: int = 2
     kangaroo_log_level: str = "INFO"
 

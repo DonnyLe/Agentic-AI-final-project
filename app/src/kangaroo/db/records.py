@@ -106,4 +106,15 @@ class ActionRecord(BaseModel):
     title: str
     body: str
     authorized_by: str
+    external_id: str = ""
+    external_url: str = ""
     created_at: datetime
+
+
+class GoogleConnection(BaseModel):
+    """The host's Google account; `refresh_token` is stored encrypted."""
+
+    email: str
+    refresh_token: str
+    scopes: str
+    connected_at: datetime

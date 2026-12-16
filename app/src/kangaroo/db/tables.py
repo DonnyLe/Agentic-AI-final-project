@@ -136,4 +136,20 @@ class SimulatedActionRow(Base):
     body: Mapped[str] = mapped_column(Text)
     # The approving reviewer, or "automatic" for T1 notes and refusal logs.
     authorized_by: Mapped[str] = mapped_column(String(128))
+    # The real record it created, if any (a Google Calendar event); blank when simulated.
+    external_id: Mapped[str] = mapped_column(Text, server_default="")
+    external_url: Mapped[str] = mapped_column(Text, server_default="")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class GoogleConnectionRow(Base):
+    """The meeting host's Google account: one row, keyed "host"."""
+
+    __tablename__ = "google_connections"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    email: Mapped[str] = mapped_column(Text)
+    # Fernet-encrypted with KANGAROO_SECRET_KEY.
+    refresh_token: Mapped[str] = mapped_column(Text)
+    scopes: Mapped[str] = mapped_column(Text)
+    connected_at: Mapped[datetime] = mapped_column(server_default=func.now())

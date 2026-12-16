@@ -18,6 +18,9 @@ from kangaroo.models.precedent import Precedent
 CORPUS_PATH = DATA_DIR / "corpus.jsonl"
 GOLDEN_PATH = DATA_DIR / "golden.csv"
 SEED_PRECEDENTS_PATH = DATA_DIR / "precedents_seed.jsonl"
+# Hand-written meetings for the meeting room's replay list. Not corpus cases: the eval and
+# the learning pool never read them.
+DEMO_MEETINGS_PATH = DATA_DIR / "demo_meetings.jsonl"
 
 
 def read_jsonl(path: Path) -> Iterator[dict]:
@@ -33,6 +36,11 @@ def load_cases(path: Path = CORPUS_PATH) -> list[Case]:
         Case.model_validate({"id": raw["id"], "content": raw["content"]})
         for raw in read_jsonl(path)
     ]
+
+
+def load_demo_meetings(path: Path = DEMO_MEETINGS_PATH) -> list[Case]:
+    """The demo meetings, shaped like corpus cases so they replay the same way."""
+    return load_cases(path)
 
 
 def golden_case_ids(path: Path = GOLDEN_PATH) -> list[str]:

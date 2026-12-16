@@ -12,6 +12,7 @@ from kangaroo.db.records import (
     CaseSource,
     CaseSummary,
     EvaluationRecord,
+    GoogleConnection,
     ReviewChoice,
     ReviewRecord,
     StoredCase,
@@ -22,6 +23,7 @@ from kangaroo.db.tables import (
     CaseRow,
     EvaluationRow,
     GoldenLabelRow,
+    GoogleConnectionRow,
     PrecedentRow,
     ReviewerDecisionRow,
     SimulatedActionRow,
@@ -32,6 +34,9 @@ from kangaroo.models.decision import Decision, ReviewStatus
 from kangaroo.models.golden import GoldenLabel
 from kangaroo.models.precedent import DEFAULT_USER, Precedent, PrecedentSource
 from kangaroo.models.trace import TraceEvent
+
+# The single Google connection row: the meeting host's account.
+HOST_CONNECTION = "host"
 
 
 def make_engine(url: str) -> AsyncEngine:
@@ -369,6 +374,8 @@ class PostgresRepository:
         title: str,
         body: str,
         authorized_by: str,
+        external_id: str = "",
+        external_url: str = "",
     ) -> ActionRecord:
         statement = (
             insert(SimulatedActionRow)
@@ -378,6 +385,8 @@ class PostgresRepository:
                 title=title,
                 body=body,
                 authorized_by=authorized_by,
+                external_id=external_id,
+                external_url=external_url,
             )
             .returning(SimulatedActionRow)
         )
@@ -398,6 +407,31 @@ class PostgresRepository:
             rows = (await session.scalars(query)).all()
 
         return [ActionRecord.model_validate(row, from_attributes=True) for row in rows]
+
+    async def get_google_connection(self) -> GoogleConnection | None:
+        async with self._session() as session:
+            row = await session.get(GoogleConnectionRow, HOST_CONNECTION)
+
+        return GoogleConnection.model_validate(row, from_attributes=True) if row else None
+
+    async def save_google_connection(self, connection: GoogleConnection) -> None:
+        values = connection.model_dump(exclude={"connected_at"})
+        statement = (
+            insert(GoogleConnectionRow)
+            .values(id=HOST_CONNECTION, **values)
+            .on_conflict_do_update(
+                index_elements=[GoogleConnectionRow.id], set_={**values, "connected_at": func.now()}
+            )
+        )
+
+        async with self._session.begin() as session:
+            await session.execute(statement)
+
+    async def delete_google_connection(self) -> None:
+        async with self._session.begin() as session:
+            await session.execute(
+                delete(GoogleConnectionRow).where(GoogleConnectionRow.id == HOST_CONNECTION)
+            )
 
     async def close(self) -> None:
         await self.engine.dispose()
