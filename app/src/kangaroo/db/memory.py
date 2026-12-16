@@ -33,6 +33,7 @@ from kangaroo.db.records import (
     CaseSource,
     CaseSummary,
     EvaluationRecord,
+    GoogleConnection,
     ReviewChoice,
     ReviewRecord,
     StoredCase,
@@ -67,6 +68,7 @@ class InMemoryRepository:
         self.reviews: list[ReviewRecord] = []
         self.precedents: list[StoredPrecedent] = []
         self.actions: list[ActionRecord] = []
+        self.google: GoogleConnection | None = None
 
     async def upsert_cases(self, cases: list[Case], source: CaseSource) -> None:
         for case in cases:
@@ -263,8 +265,12 @@ class InMemoryRepository:
         title: str,
         body: str,
         authorized_by: str,
+        external_id: str = "",
+        external_url: str = "",
     ) -> ActionRecord:
         record = ActionRecord(
+            external_id=external_id,
+            external_url=external_url,
             id=len(self.actions) + 1,
             evaluation_id=evaluation_id,
             operation=operation,
@@ -279,6 +285,15 @@ class InMemoryRepository:
 
     async def list_actions(self, evaluation_id: uuid.UUID) -> list[ActionRecord]:
         return [a for a in self.actions if a.evaluation_id == evaluation_id]
+
+    async def get_google_connection(self) -> GoogleConnection | None:
+        return self.google
+
+    async def save_google_connection(self, connection: GoogleConnection) -> None:
+        self.google = connection
+
+    async def delete_google_connection(self) -> None:
+        self.google = None
 
     async def close(self) -> None:
         return None

@@ -3,6 +3,7 @@ import type {
   BoardTicket,
   CaseSummary,
   Evaluation,
+  GoogleStatus,
   NewReview,
   Participant,
   PolicyView,
@@ -90,11 +91,15 @@ const meetings = {
       method: "POST",
       body: JSON.stringify({ case_id: caseId, delay_seconds: delaySeconds }),
     }),
-  /** With no case, the meeting starts from a blank ticket board. */
+  /** With no case, the meeting starts from a blank ticket board. Times like "tomorrow at 2"
+   * are read in this browser's time zone. */
   startLive: (evidenceCaseId: string | null) =>
     request<{ meeting_id: string }>("/api/meetings/live", {
       method: "POST",
-      body: JSON.stringify({ evidence_case_id: evidenceCaseId }),
+      body: JSON.stringify({
+        evidence_case_id: evidenceCaseId,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
     }),
   setParticipants: (meetingId: string, participants: Participant[]) =>
     request<{ ok: boolean }>(`/api/meetings/${meetingId}/participants`, {
@@ -119,7 +124,19 @@ const meetings = {
     request<{ ok: boolean }>(`/api/meetings/${meetingId}/end`, { method: "POST" }),
 };
 
+const google = {
+  status: () => request<GoogleStatus>("/api/google/status"),
+  /** A page navigation, not a fetch: Google's consent screen takes over the tab. */
+  connectUrl: () => {
+    const token = readToken();
+
+    return `/api/google/connect${token ? `?access_token=${encodeURIComponent(token)}` : ""}`;
+  },
+  disconnect: () => request<GoogleStatus>("/api/google/disconnect", { method: "POST" }),
+};
+
 export const api = {
+  google,
   cases: () => request<CaseSummary[]>("/api/cases"),
   getCase: (id: string) => request<StoredCase>(`/api/cases/${encodeURIComponent(id)}`),
   evaluations: (caseId?: string) =>

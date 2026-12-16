@@ -34,6 +34,7 @@ from kangaroo.ai.agents.state import Node, RunState, Update, emit, guarded
 from kangaroo.ai.llm import ModelProvider, structured_call, with_retries
 from kangaroo.ai.tools.evidence import build_evidence_tools
 from kangaroo.config import Role
+from kangaroo.integrations.google_calendar import CalendarClient
 from kangaroo.models.agent_io import EvidenceReport, SupervisorDecision
 from kangaroo.models.case import Case
 from kangaroo.models.trace import TraceKind
@@ -75,12 +76,14 @@ def findings_messages(
     ]
 
 
-def make_evidence(models: ModelProvider, policy: Policy) -> Node:
+def make_evidence(
+    models: ModelProvider, policy: Policy, calendar: CalendarClient | None = None
+) -> Node:
     @guarded("evidence", policy)
     async def evidence(state: RunState) -> Update:
         assert state.supervisor is not None
         model = models.for_role(Role.EVIDENCE)
-        tools = {tool.name: tool for tool in build_evidence_tools(state.case)}
+        tools = {tool.name: tool for tool in build_evidence_tools(state.case, calendar)}
         bound = with_retries(model.bind_tools(list(tools.values())))
         messages: list[BaseMessage] = evidence_messages(state.case, state.supervisor)
         flags = state.flags

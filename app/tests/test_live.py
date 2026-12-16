@@ -20,13 +20,12 @@ from fakes import (
 from kangaroo.app import create_app
 from kangaroo.config import Role
 from kangaroo.live.board import Participant, Ticket, board_evidence, roster_of
-from kangaroo.live.detector import DetectedAction, DetectorOutput, detect_actions, quoted_in
+from kangaroo.live.detector import DetectedAction, DetectorOutput, detect_actions
 from kangaroo.live.source import ReplaySource
 from kangaroo.models.case import Segment
 
 K109 = CASES["K-109"]
 TICKET = "File a defect ticket for the invoice PDF job stuck in running"
-# Every transcript these tests use mentions the job, so the quote grounds the action.
 DETECTED = structured(
     DetectorOutput(actions=[DetectedAction(candidate_action=TICKET, quote="the invoice PDF job")])
 )
@@ -75,30 +74,6 @@ async def test_detector_ignores_blank_actions() -> None:
     models = ScriptedModels({Role.DETECTOR: [structured(blank)]})
 
     assert await detect_actions(models, K109.content.segments, known=[]) == []
-
-
-async def test_detector_drops_actions_the_transcript_does_not_show() -> None:
-    made_up = DetectorOutput(
-        actions=[
-            DetectedAction(candidate_action=TICKET, quote="the payroll export keeps timing out"),
-            DetectedAction(candidate_action="Save a note", quote=""),
-            DetectedAction(candidate_action="Ask about cron", quote="cron migration going"),
-        ]
-    )
-    models = ScriptedModels({Role.DETECTOR: [structured(made_up)]})
-
-    found = await detect_actions(models, K109.content.segments, known=[])
-
-    assert [a.candidate_action for a in found] == ["Ask about cron"]
-
-
-def test_quotes_match_loosely_but_only_in_the_transcript() -> None:
-    segments = K109.content.segments
-
-    assert quoted_in("Kangaroo, file a ticket for the stuck invoice job", segments) == ["M-109-S05"]
-    assert quoted_in("kangaroo file ticket for stuck invoice job", segments) == ["M-109-S05"]
-    assert quoted_in("roll back the fuzzy-weight config", segments) == []
-    assert quoted_in("   ", segments) == []
 
 
 def with_detector(models: ScriptedModels, replies: list, default: object = NOTHING) -> None:

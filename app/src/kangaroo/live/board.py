@@ -41,6 +41,13 @@ class Participant(BaseModel):
     role: Role
     # The component this person owns, if any (who may approve a code change there, T4).
     owns: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] = ""
+    # Where calendar holds invite them, and whose busy/free blocks are checked. Optional.
+    email: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, max_length=254, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$"
+        ),
+    ] = ""
 
 
 def live_fields(meeting_id: str) -> dict[str, object]:
@@ -55,11 +62,11 @@ def live_fields(meeting_id: str) -> dict[str, object]:
     }
 
 
-def blank_case(meeting_id: str) -> StoredCase:
+def blank_case(meeting_id: str, timezone: str | None = None) -> StoredCase:
     content = CaseContent.model_validate(
         {
             **live_fields(meeting_id),
-            "meeting_timezone": None,
+            "meeting_timezone": timezone,
             "segments": [],
             "candidate_action": "",
             "evidence": {},
@@ -100,6 +107,7 @@ def roster_of(
             "role": p.role,
             "component": p.owns or None,
             "owner_of": p.owns or None,
+            **({"email": p.email} if p.email else {}),
         }
         for p in participants
     }
@@ -115,6 +123,7 @@ def board_evidence(
     heard: Sequence[Segment],
     tickets: list[Ticket],
     action: str,
+    live_calendar: bool = False,
 ) -> dict[str, JsonValue]:
     """Evidence for one detected action: who is in the meeting, and what's on the board."""
     roster = roster_of(participants, heard)
@@ -129,4 +138,6 @@ def board_evidence(
         "duplicate_search": (
             f"Searched the team board ({count}) by keyword: {len(matches)} possible matches{found}."
         ),
+        # Calendar holds check the host's real Google Calendar instead of a snapshot.
+        **({"live_calendar": True} if live_calendar else {}),
     }

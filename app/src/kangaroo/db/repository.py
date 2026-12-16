@@ -42,6 +42,7 @@ from kangaroo.db.records import (
     CaseSource,
     CaseSummary,
     EvaluationRecord,
+    GoogleConnection,
     ReviewChoice,
     ReviewRecord,
     StoredCase,
@@ -169,8 +170,16 @@ class Repository(Protocol):
         title: str,
         body: str,
         authorized_by: str,
+        external_id: str = "",
+        external_url: str = "",
     ) -> ActionRecord: ...
 
     async def list_actions(self, evaluation_id: uuid.UUID) -> list[ActionRecord]: ...
+
+    async def get_google_connection(self) -> GoogleConnection | None: ...
+
+    async def save_google_connection(self, connection: GoogleConnection) -> None: ...
+
+    async def delete_google_connection(self) -> None: ...
 
     async def close(self) -> None: ...

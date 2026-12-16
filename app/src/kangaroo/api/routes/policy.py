@@ -1,4 +1,4 @@
-"""Policy route: the active policy version, rules and source text."""
+"""Policy route: the active policy version, rules and source text, and the models in use."""
 
 from fastapi import APIRouter
 
@@ -14,4 +14,5 @@ async def policy(svc: ServicesDep) -> PolicyView:
         version=svc.policy.version,
         rules=list(svc.policy.rules.values()),
         markdown=svc.policy.text,
+        models=svc.runs.model_names,
     )

@@ -33,6 +33,8 @@ from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel, Field, JsonValue
 
 from kangaroo.ai.tools.injection import find_injection
+from kangaroo.integrations.google_calendar import CalendarClient, CalendarError
+from kangaroo.integrations.holds import availability
 from kangaroo.models.case import Case
 
 _REPRO_KEYS = ("reproduction_steps", "repro_steps", "reproduction", "repro")
@@ -68,6 +70,7 @@ _KNOWN_KEYS = {
     "upstream_issues",
     "upstream_issue_lookup",
     "upstream_issue",
+    "live_calendar",
 }
 
 
@@ -193,6 +196,39 @@ class NoInput(BaseModel):
     pass
 
 
+class AvailabilityInput(BaseModel):
+    attendees: list[str] = Field(description="Required attendees, by their roster names.")
+    start: str = Field(description="Proposed start, ISO 8601 with offset.")
+    end: str = Field(description="Proposed end, ISO 8601 with offset.")
+
+
+def live_availability_tool(case: Case, calendar: CalendarClient) -> BaseTool:
+    """check_availability for a live meeting: real busy blocks from the host's Google Calendar."""
+    content = case.content
+
+    async def check_availability(attendees: list[str], start: str, end: str) -> str:
+        try:
+            found = await availability(
+                calendar, dict(content.evidence), content.meeting_timezone, attendees, start, end
+            )
+        except CalendarError as error:
+            found = {"error": f"Live calendar unavailable: {error}"}
+
+        return untrusted("calendar", found)
+
+    return StructuredTool.from_function(
+        coroutine=check_availability,
+        name="check_availability",
+        description=(
+            "Check required attendees' live calendars for a proposed slot: their busy blocks "
+            "that day, working hours, and whether they're free. Use the time the meeting "
+            f"agreed; today is {content.meeting_date} ({content.meeting_weekday}) in "
+            f"{content.meeting_timezone or 'UTC'}. 'unknown' means the calendar isn't visible."
+        ),
+        args_schema=AvailabilityInput,
+    )
+
+
 def words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2}
 
@@ -209,7 +245,19 @@ def _tool(func: Callable[..., str], args_schema: type[BaseModel]) -> BaseTool:
     )
 
 
-def build_evidence_tools(case: Case) -> list[BaseTool]:
+def build_evidence_tools(case: Case, calendar: CalendarClient | None = None) -> list[BaseTool]:
+    """The case's evidence tools. A live meeting with a connected calendar checks real
+    availability; every other case reads its recorded snapshot."""
+    tools = _snapshot_tools(case)
+
+    if calendar is not None and case.content.evidence.get("live_calendar") is True:
+        tools = [t for t in tools if t.name != "check_availability"]
+        tools.append(live_availability_tool(case, calendar))
+
+    return tools
+
+
+def _snapshot_tools(case: Case) -> list[BaseTool]:
     view = EvidenceView(case)
 
     def search_tickets(query: str) -> str:
