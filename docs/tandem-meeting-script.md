@@ -5,12 +5,6 @@ It walks through every tier in `data/policy.md` (T1 note, T2 ticket, T2 duplicat
 T4 code change, and a refused request) in about 6 minutes. Each person only proposes their own
 actions and approves the other's, because a proposer can never approve their own action.
 
-**Recorded version:** `data/demo_meetings.jsonl` holds this meeting as replay case **D-001**
-(seeded by `python -m kangaroo.seed`; pick it under **Replay a recording**). A replay uses a
-fixed evidence snapshot instead of a live board, so it differs in two places: the new bug in
-Scene 2 is a profile-form Save button, and the time zone bug is already open as FE-231, which
-Scene 3 duplicates and Scene 5's draft PR fixes (with a diff and passing sandbox tests).
-
 ## Setup (before you press Start)
 
 | Person | Role | Owns | Email |
