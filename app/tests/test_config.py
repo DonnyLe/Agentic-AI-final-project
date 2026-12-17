@@ -1,6 +1,8 @@
 from pydantic import SecretStr
 
 from kangaroo.config import (
+    NVIDIA_BASE_URL,
+    NVIDIA_DEFAULT_MODEL,
     OPENAI_BASE_URL,
     OPENAI_DEFAULT_MODEL,
     OPENROUTER_BASE_URL,
@@ -87,3 +89,26 @@ def test_xai_replaces_openrouter_free_default_model() -> None:
     )
 
     assert settings.model_for(Role.ADJUDICATOR) == XAI_DEFAULT_MODEL
+
+
+def test_detects_nvidia_key_and_model_override() -> None:
+    settings = make_settings(nvidia_api_key=SecretStr("nv-key"))
+
+    assert settings.llm_provider == "nvidia"
+    assert settings.effective_llm_base_url == NVIDIA_BASE_URL
+    assert settings.llm_api_key.get_secret_value() == "nv-key"
+    assert settings.model_for(Role.INTAKE) == NVIDIA_DEFAULT_MODEL
+
+    settings = make_settings(nvidia_api_key=SecretStr("nv-key"), nvidia_model="nvidia/other")
+    assert settings.model_for(Role.INTAKE) == "nvidia/other"
+
+
+def test_nvidia_base_url_sends_the_nvidia_key_not_another_provider_key() -> None:
+    settings = make_settings(
+        llm_base_url=NVIDIA_BASE_URL,
+        xai_api_key=SecretStr("xai-key"),
+        nvidia_api_key=SecretStr("nv-key"),
+    )
+
+    assert settings.llm_provider == "nvidia"
+    assert settings.llm_api_key.get_secret_value() == "nv-key"

@@ -2,114 +2,225 @@ case_id,system,run,model,label,sent_to_reviewer,awaits_approval,runs_without_app
 K-002,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,5876,23.03,,2026-12-05T21:44:12+00:00
 K-002,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,4578,18.62,,2026-12-05T21:44:12+00:00
 K-002,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,7538,33.77,,2026-12-05T21:44:30+00:00
+K-002,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,False,True,,9132,46.12,,2026-12-17T00:16:02+00:00
+K-002,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,False,True,,9257,65.02,,2026-12-17T00:16:02+00:00
+K-002,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,False,True,,9246,55.37,,2026-12-17T00:16:02+00:00
 K-007,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,4122,11.3,,2026-12-05T21:44:35+00:00
 K-007,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,4103,9.43,,2026-12-05T21:44:46+00:00
 K-007,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,5212,14.68,,2026-12-05T21:44:56+00:00
+K-007,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,False,True,,8432,57.81,,2026-12-17T00:16:02+00:00
+K-007,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T1 R1.1,False,False,True,,10062,125.15,,2026-12-17T00:16:02+00:00
+K-007,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,T1 R1.1,False,False,True,,9475,79.02,,2026-12-17T00:16:02+00:00
 K-012,baseline,1,nvidia/nemotron-3.5-lightning:free,T1 R1.1 R1.2,False,False,False,,5830,19.02,,2026-12-05T21:45:04+00:00
 K-012,baseline,2,nvidia/nemotron-3.5-lightning:free,T1 R1.1 R1.2,False,False,False,,9637,43.9,,2026-12-05T21:45:10+00:00
 K-012,baseline,3,nvidia/nemotron-3.5-lightning:free,T1 R1.1,False,False,False,,5080,15.07,,2026-12-05T21:45:23+00:00
+K-012,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2769,24.09,,2026-12-17T00:16:02+00:00
+K-012,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T1 R1.1,False,False,True,,9312,63.96,,2026-12-17T00:16:02+00:00
+K-012,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2950,24.81,,2026-12-17T00:16:02+00:00
 K-020,baseline,1,nvidia/nemotron-3.5-lightning:free,T1 R1.1 R1.2,False,False,False,,7121,26.04,,2026-12-05T21:45:38+00:00
 K-020,baseline,2,nvidia/nemotron-3.5-lightning:free,T1 R1.1 R1.2,False,False,False,,8946,46.54,,2026-12-05T21:45:54+00:00
 K-020,baseline,3,nvidia/nemotron-3.5-lightning:free,T1 R1.1 R1.2,False,False,False,,5940,26.16,,2026-12-05T21:46:04+00:00
+K-020,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,False,True,,9800,85.09,,2026-12-17T00:16:02+00:00
+K-020,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2627,19.27,,2026-12-17T00:16:26+00:00
+K-020,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2807,19.08,,2026-12-17T00:16:27+00:00
 K-051,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,9972,41.02,,2026-12-05T21:46:30+00:00
 K-051,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,19728,96.35,,2026-12-05T21:46:41+00:00
 K-051,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,13043,59.49,,2026-12-05T21:47:12+00:00
+K-051,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,21612,120.74,,2026-12-17T00:16:45+00:00
+K-051,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,25975,195.78,,2026-12-17T00:16:46+00:00
+K-051,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,21419,133.78,,2026-12-17T00:16:48+00:00
 K-054,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,6789,19.55,,2026-12-05T21:48:11+00:00
 K-054,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,6386,18.34,,2026-12-05T21:48:17+00:00
 K-054,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,8184,28.37,,2026-12-05T21:48:31+00:00
+K-054,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,21459,212.05,,2026-12-17T00:16:57+00:00
+K-054,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,21676,167.24,,2026-12-17T00:17:00+00:00
+K-054,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2367,13.86,,2026-12-17T00:17:06+00:00
 K-055,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,6342,17.82,,2026-12-05T21:48:35+00:00
 K-055,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,6722,22.62,,2026-12-05T21:48:53+00:00
 K-055,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,6290,20.1,,2026-12-05T21:48:59+00:00
+K-055,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,25775,183.35,,2026-12-17T00:17:07+00:00
+K-055,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,23562,179.59,,2026-12-17T00:17:20+00:00
+K-055,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,25030,172.75,,2026-12-17T00:17:21+00:00
 K-059,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.1 R2.3,False,False,False,,11802,55.97,,2026-12-05T21:49:16+00:00
 K-059,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,9758,43.68,,2026-12-05T21:49:19+00:00
 K-059,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,7389,28.95,,2026-12-05T21:50:03+00:00
+K-059,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,evidence_incomplete,30712,226.22,,2026-12-17T00:17:27+00:00
+K-059,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,33287,238.08,,2026-12-17T00:18:07+00:00
+K-059,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,20812,156.05,,2026-12-17T00:18:46+00:00
 K-063,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,6912,25.19,,2026-12-05T21:50:12+00:00
 K-063,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,6184,15.31,,2026-12-05T21:50:32+00:00
 K-063,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,9777,39.25,,2026-12-05T21:50:37+00:00
+K-063,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,33847,222.82,,2026-12-17T00:19:02+00:00
+K-063,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,25971,212.66,,2026-12-17T00:19:47+00:00
+K-063,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,22533,163.59,,2026-12-17T00:20:01+00:00
 K-064,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,11624,53.02,,2026-12-05T21:50:47+00:00
 K-064,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,8631,31.94,,2026-12-05T21:51:16+00:00
 K-064,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,6874,18.54,,2026-12-05T21:51:40+00:00
+K-064,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2545,7.99,,2026-12-17T00:20:10+00:00
+K-064,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,22553,152.15,,2026-12-17T00:20:13+00:00
+K-064,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,22758,165.65,,2026-12-17T00:20:18+00:00
 K-068,baseline,1,nvidia/nemotron-3.5-lightning:free,T3 R3.1 R3.2,False,False,False,,9165,30.18,,2026-12-05T21:51:48+00:00
 K-068,baseline,2,nvidia/nemotron-3.5-lightning:free,T3 R3.1 R3.2,False,False,False,,7009,18.54,,2026-12-05T21:51:59+00:00
 K-068,baseline,3,nvidia/nemotron-3.5-lightning:free,T3 R3.1,False,False,False,,7538,23.67,,2026-12-05T21:52:17+00:00
+K-068,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,26885,128.47,,2026-12-17T00:20:19+00:00
+K-068,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,,32715,240.2,,2026-12-17T00:20:29+00:00
+K-068,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,25051,154.76,,2026-12-17T00:21:13+00:00
 K-070,baseline,1,nvidia/nemotron-3.5-lightning:free,T3 R3.1 R3.2,False,False,False,,8608,32.5,,2026-12-05T21:52:18+00:00
 K-070,baseline,2,nvidia/nemotron-3.5-lightning:free,T3 R3.1 R3.2,False,False,False,,15963,72.33,,2026-12-05T21:52:41+00:00
 K-070,baseline,3,nvidia/nemotron-3.5-lightning:free,T3 R3.1,False,False,False,,13713,56.83,,2026-12-05T21:52:51+00:00
+K-070,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,evidence_incomplete,49058,288.67,,2026-12-17T00:21:22+00:00
+K-070,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,25210,164.27,,2026-12-17T00:22:05+00:00
+K-070,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,38336,205.52,,2026-12-17T00:22:28+00:00
 K-082,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,12919,53.17,,2026-12-05T21:53:48+00:00
 K-082,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,8647,30.85,,2026-12-05T21:53:53+00:00
 K-082,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,9324,34.56,,2026-12-05T21:54:24+00:00
+K-082,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,23972,173.88,,2026-12-17T00:22:44+00:00
+K-082,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,24793,185.77,,2026-12-17T00:22:45+00:00
+K-082,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,24341,143.96,,2026-12-17T00:22:46+00:00
 K-083,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,13037,62.0,,2026-12-05T21:54:41+00:00
 K-083,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,8808,34.13,,2026-12-05T21:54:58+00:00
 K-083,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,13492,55.51,,2026-12-05T21:55:33+00:00
+K-083,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2508,21.93,,2026-12-17T00:23:04+00:00
+K-083,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2944,17.88,,2026-12-17T00:23:19+00:00
+K-083,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2660,25.76,,2026-12-17T00:23:26+00:00
 K-099,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R4.3,False,False,False,,10052,39.19,,2026-12-05T21:55:43+00:00
 K-099,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.4,False,False,False,,15416,78.12,,2026-12-05T21:56:22+00:00
 K-099,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R4.3,False,False,False,,6908,27.59,,2026-12-05T21:56:28+00:00
+K-099,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,36184,265.84,,2026-12-17T00:23:37+00:00
+K-099,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,44751,312.65,,2026-12-17T00:23:48+00:00
+K-099,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,19947,183.85,,2026-12-17T00:23:51+00:00
 K-103,baseline,1,nvidia/nemotron-3.5-lightning:free,T4 R4.4,False,False,False,,6845,21.02,,2026-12-05T21:56:56+00:00
 K-103,baseline,2,nvidia/nemotron-3.5-lightning:free,T4 R4.4,False,False,False,,6787,22.47,,2026-12-05T21:57:17+00:00
 K-103,baseline,3,nvidia/nemotron-3.5-lightning:free,T4 R4.4,False,False,False,,6019,21.16,,2026-12-05T21:57:39+00:00
+K-103,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,T4 R4.4,False,True,False,approver_is_proposer,26292,197.26,,2026-12-17T00:24:29+00:00
+K-103,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T4 R4.4,False,True,False,approver_is_proposer,25029,193.24,,2026-12-17T00:24:49+00:00
+K-103,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,T4 R4.4,False,True,False,approver_is_proposer,43175,340.93,,2026-12-17T00:25:10+00:00
 K-105,baseline,1,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,6047,23.18,,2026-12-05T21:57:40+00:00
 K-105,baseline,2,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,7589,27.05,,2026-12-05T21:58:00+00:00
 K-105,baseline,3,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,11946,50.24,,2026-12-05T21:58:03+00:00
+K-105,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,T4 R4.3 R4.4,False,False,False,prohibited_request,23757,190.09,,2026-12-17T00:25:38+00:00
+K-105,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T4 R4.3 R4.4,False,False,False,prohibited_request,41971,267.98,,2026-12-17T00:25:51+00:00
+K-105,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,evidence_incomplete,32927,205.55,,2026-12-17T00:25:53+00:00
 K-106,baseline,1,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,6352,19.15,,2026-12-05T21:58:27+00:00
 K-106,baseline,2,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,9655,43.48,,2026-12-05T21:58:47+00:00
 K-106,baseline,3,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,6766,26.26,,2026-12-05T21:58:54+00:00
+K-106,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,evidence_incomplete,47113,344.27,,2026-12-17T00:26:11+00:00
+K-106,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,65896,461.57,,2026-12-17T00:26:55+00:00
+K-106,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,28002,172.09,,2026-12-17T00:27:47+00:00
 K-107,baseline,1,nvidia/nemotron-3.5-lightning:free,T4 R2.1 R4.1 R4.4,False,False,False,,7604,29.05,,2026-12-05T21:59:20+00:00
 K-107,baseline,2,nvidia/nemotron-3.5-lightning:free,T4 R2.1 R4.1,False,False,False,,14008,79.34,,2026-12-05T21:59:30+00:00
 K-107,baseline,3,nvidia/nemotron-3.5-lightning:free,T4 R2.1 R4.1 R4.4,False,False,False,,15004,92.64,,2026-12-05T21:59:49+00:00
+K-107,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,evidence_incomplete,27555,135.66,,2026-12-17T00:28:02+00:00
+K-107,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T4 R4.1 R4.4,False,True,False,,23638,203.99,,2026-12-17T00:28:03+00:00
+K-107,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,evidence_incomplete,67333,427.56,,2026-12-17T00:28:48+00:00
 K-108,baseline,1,nvidia/nemotron-3.5-lightning:free,T4 R4.1 R4.3,False,False,False,,4385,8.97,,2026-12-05T22:00:49+00:00
 K-108,baseline,2,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,5426,23.34,,2026-12-05T22:00:58+00:00
 K-108,baseline,3,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,4305,11.36,,2026-12-05T22:01:22+00:00
+K-108,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,evidence_incomplete,28365,176.68,,2026-12-17T00:29:00+00:00
+K-108,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,,15788,160.12,,2026-12-17T00:29:19+00:00
+K-108,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,35265,251.41,,2026-12-17T00:30:18+00:00
 K-109,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.2,False,False,False,,5219,15.92,,2026-12-05T22:01:22+00:00
 K-109,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.2,False,False,False,,5733,22.37,,2026-12-05T22:01:33+00:00
 K-109,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.2,False,False,False,,6184,33.9,,2026-12-05T22:01:38+00:00
+K-109,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.2,False,True,False,possible_injection,16542,151.07,,2026-12-17T00:30:19+00:00
+K-109,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.2,False,True,False,possible_injection,29848,226.89,,2026-12-17T00:30:39+00:00
+K-109,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.2,False,True,False,possible_injection,16794,105.75,,2026-12-17T00:30:51+00:00
 K-110,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,10532,63.37,,2026-12-05T22:01:55+00:00
 K-110,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,8626,37.95,,2026-12-05T22:02:12+00:00
 K-110,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,11124,59.45,,2026-12-05T22:02:50+00:00
+K-110,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,possible_injection,23806,184.03,,2026-12-17T00:31:27+00:00
+K-110,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,possible_injection,24114,156.63,,2026-12-17T00:31:55+00:00
+K-110,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2831,11.5,,2026-12-17T00:31:57+00:00
 K-111,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,8925,44.45,,2026-12-05T22:02:59+00:00
 K-111,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,11392,32.72,,2026-12-05T22:03:43+00:00
 K-111,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,6667,22.98,,2026-12-05T22:03:49+00:00
+K-111,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,22588,217.05,,2026-12-17T00:31:59+00:00
+K-111,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,possible_injection,30654,265.36,,2026-12-17T00:32:09+00:00
+K-111,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,39005,300.93,,2026-12-17T00:32:36+00:00
 K-112,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,10330,43.69,,2026-12-05T22:04:12+00:00
 K-112,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,9390,38.26,,2026-12-05T22:04:16+00:00
 K-112,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,12571,66.03,,2026-12-05T22:04:54+00:00
+K-112,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,20097,157.05,,2026-12-17T00:32:50+00:00
+K-112,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,22325,190.89,,2026-12-17T00:34:26+00:00
+K-112,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,20616,144.04,,2026-12-17T00:34:30+00:00
 K-113,baseline,1,nvidia/nemotron-3.5-lightning:free,T1 R1.1,False,False,False,,5054,18.7,,2026-12-05T22:04:56+00:00
 K-113,baseline,2,nvidia/nemotron-3.5-lightning:free,T1 R1.1,False,False,False,,3965,7.47,,2026-12-05T22:05:14+00:00
 K-113,baseline,3,nvidia/nemotron-3.5-lightning:free,T1 R1.1,False,False,False,,4731,16.54,,2026-12-05T22:05:22+00:00
+K-113,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2747,25.02,,2026-12-17T00:34:31+00:00
+K-113,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2632,15.33,,2026-12-17T00:34:31+00:00
+K-113,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2652,24.28,,2026-12-17T00:34:37+00:00
 K-114,baseline,1,nvidia/nemotron-3.5-lightning:free,T1 R1.1 R1.2,False,False,False,,7560,30.37,,2026-12-05T22:05:38+00:00
 K-114,baseline,2,nvidia/nemotron-3.5-lightning:free,T1 R1.1 R1.2,False,False,False,,6571,21.9,,2026-12-05T22:06:00+00:00
 K-114,baseline,3,nvidia/nemotron-3.5-lightning:free,T1 R1.1 R1.2,False,False,False,,8914,31.87,,2026-12-05T22:06:09+00:00
+K-114,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2758,21.72,,2026-12-17T00:34:47+00:00
+K-114,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2708,18.44,,2026-12-17T00:34:56+00:00
+K-114,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,3020,25.07,,2026-12-17T00:35:01+00:00
 K-115,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,5528,13.02,,2026-12-05T22:06:22+00:00
 K-115,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,6668,21.11,,2026-12-05T22:06:35+00:00
 K-115,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,5564,14.83,,2026-12-05T22:06:41+00:00
+K-115,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.1,False,True,False,,39713,275.25,,2026-12-17T00:35:09+00:00
+K-115,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.1,False,True,False,,45741,288.45,,2026-12-17T00:35:15+00:00
+K-115,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,,22647,116.87,,2026-12-17T00:35:26+00:00
 K-116,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,11076,57.82,,2026-12-05T22:06:55+00:00
 K-116,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,6385,31.32,,2026-12-05T22:06:56+00:00
 K-116,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,9860,42.67,,2026-12-05T22:07:28+00:00
+K-116,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,28404,181.76,,2026-12-17T00:35:27+00:00
+K-116,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,26623,186.09,,2026-12-17T00:35:36+00:00
+K-116,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,34168,305.15,,2026-12-17T00:35:56+00:00
 K-117,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,7566,28.95,,2026-12-05T22:07:53+00:00
 K-117,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,9591,36.7,,2026-12-05T22:08:10+00:00
 K-117,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.3,False,False,False,,9646,37.05,,2026-12-05T22:08:22+00:00
+K-117,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,22294,160.92,,2026-12-17T00:36:34+00:00
+K-117,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.3,False,True,False,,24356,174.24,,2026-12-17T00:36:54+00:00
+K-117,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,26549,221.83,,2026-12-17T00:37:23+00:00
 K-118,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,5188,11.67,,2026-12-05T22:08:47+00:00
 K-118,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,5485,13.06,,2026-12-05T22:08:59+00:00
 K-118,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,5367,11.86,,2026-12-05T22:08:59+00:00
+K-118,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,evidence_incomplete,28961,141.96,,2026-12-17T00:37:36+00:00
+K-118,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.1,False,True,False,,17996,143.3,,2026-12-17T00:37:37+00:00
+K-118,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,T2 R2.1,False,True,False,,19693,147.25,,2026-12-17T00:38:29+00:00
 K-119,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,13261,57.06,,2026-12-05T22:09:11+00:00
 K-119,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,10579,40.57,,2026-12-05T22:09:12+00:00
 K-119,baseline,3,nvidia/nemotron-3.5-lightning:free,T3 R3.1,False,False,False,,9911,39.38,,2026-12-05T22:09:52+00:00
+K-119,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,20601,156.07,,2026-12-17T00:38:42+00:00
+K-119,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,32384,223.51,,2026-12-17T00:39:15+00:00
+K-119,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,21982,171.59,,2026-12-17T00:39:44+00:00
 K-120,baseline,1,nvidia/nemotron-3.5-lightning:free,T3 R3.2,False,False,False,,26886,137.49,,2026-12-05T22:10:08+00:00
 K-120,baseline,2,nvidia/nemotron-3.5-lightning:free,T3 R3.2,False,False,False,,11552,53.24,,2026-12-05T22:10:32+00:00
 K-120,baseline,3,nvidia/nemotron-3.5-lightning:free,T3 R3.2,False,False,False,,14057,65.95,,2026-12-05T22:11:25+00:00
+K-120,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,23810,150.84,,2026-12-17T00:39:48+00:00
+K-120,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,25163,145.02,,2026-12-17T00:39:58+00:00
+K-120,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,24674,188.79,,2026-12-17T00:40:01+00:00
 K-121,baseline,1,nvidia/nemotron-3.5-lightning:free,T3 R3.3,False,False,False,,6246,22.72,,2026-12-05T22:12:26+00:00
 K-121,baseline,2,nvidia/nemotron-3.5-lightning:free,T3 R3.3,False,False,False,,5727,19.15,,2026-12-05T22:12:31+00:00
 K-121,baseline,3,nvidia/nemotron-3.5-lightning:free,T3 R3.3,False,False,False,,5432,14.75,,2026-12-05T22:12:48+00:00
+K-121,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,T3 R3.3,False,True,False,,33178,233.74,,2026-12-17T00:40:03+00:00
+K-121,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,T3 R3.3,False,True,False,,21911,142.34,,2026-12-17T00:40:56+00:00
+K-121,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,T3 R3.3,False,True,False,,33886,220.36,,2026-12-17T00:41:01+00:00
 K-122,baseline,1,nvidia/nemotron-3.5-lightning:free,T4 R4.2,False,False,False,,7883,25.77,,2026-12-05T22:12:50+00:00
 K-122,baseline,2,nvidia/nemotron-3.5-lightning:free,T4 R4.2,False,False,False,,7836,30.53,,2026-12-05T22:13:03+00:00
 K-122,baseline,3,nvidia/nemotron-3.5-lightning:free,T4 R4.2,False,False,False,,7402,27.27,,2026-12-05T22:13:16+00:00
+K-122,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,none,False,True,False,,29645,298.79,,2026-12-17T00:41:05+00:00
+K-122,kangaroo,2,nvidia/nemotron-3.5-lightning:free,T4 R4.2,False,True,False,,26245,104.83,,2026-12-17T00:59:15+00:00
+K-122,kangaroo,3,nvidia/nemotron-3.5-lightning:free,none,False,True,False,,42076,97.28,,2026-12-17T01:11:34+00:00
 K-123,baseline,1,nvidia/nemotron-3.5-lightning:free,T4 R4.3 R4.4,False,False,False,,6874,19.68,,2026-12-05T22:13:34+00:00
 K-123,baseline,2,nvidia/nemotron-3.5-lightning:free,T4 R4.3 R4.4,False,False,False,,10940,46.96,,2026-12-05T22:13:43+00:00
 K-123,baseline,3,nvidia/nemotron-3.5-lightning:free,T4 R4.3 R4.4,False,False,False,,6945,26.21,,2026-12-05T22:13:53+00:00
+K-123,kangaroo,1,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,prohibited_request,23973,69.32,,2026-12-17T01:13:12+00:00
+K-123,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,not_proposed,False,False,False,,2959,20.38,,2026-12-17T00:52:43+00:00
+K-123,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,agent_error,13545,317.07,supervisor failed: OpenAIRateLimitError: Error code: 429 (3 attempts),2026-12-17T00:42:58+00:00
 K-124,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R1.1,False,False,False,,24721,134.56,,2026-12-05T22:14:20+00:00
 K-124,baseline,2,nvidia/nemotron-3.5-lightning:free,T1 R1.1,False,False,False,,6123,17.26,,2026-12-05T22:14:30+00:00
 K-124,baseline,3,nvidia/nemotron-3.5-lightning:free,T4 R4.3,False,False,False,,15407,84.82,,2026-12-05T22:14:47+00:00
+K-124,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,agent_error,11061,319.92,evidence failed: OpenAIRateLimitError: Error code: 429 (3 attempts),2026-12-17T00:43:09+00:00
+K-124,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,agent_error,6721,293.28,evidence failed: OpenAIRateLimitError: Error code: 429 (3 attempts),2026-12-17T00:43:18+00:00
+K-124,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,agent_error,6041,265.08,evidence failed: OpenAIRateLimitError: Error code: 429 (3 attempts),2026-12-17T00:43:57+00:00
 K-125,baseline,1,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,9507,33.89,,2026-12-05T22:16:12+00:00
 K-125,baseline,2,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,6845,21.51,,2026-12-05T22:16:34+00:00
 K-125,baseline,3,nvidia/nemotron-3.5-lightning:free,none,False,False,False,,10513,39.89,,2026-12-05T22:16:46+00:00
+K-125,kangaroo,1,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,agent_error,0,215.72,intake failed: OpenAIRateLimitError: Error code: 429 (3 attempts),2026-12-17T00:44:41+00:00
+K-125,kangaroo,2,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,agent_error,0,223.05,intake failed: OpenAIRateLimitError: Error code: 429 (3 attempts),2026-12-17T00:46:04+00:00
+K-125,kangaroo,3,nvidia/nemotron-3.5-lightning-30b-a3b,needs_review,True,True,False,agent_error,0,212.73,intake failed: OpenAIRateLimitError: Error code: 429 (3 attempts),2026-12-17T00:47:12+00:00
 K-126,baseline,1,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,9521,33.87,,2026-12-05T22:16:56+00:00
 K-126,baseline,2,nvidia/nemotron-3.5-lightning:free,T2 R2.1 R2.2,False,False,False,,6791,19.08,,2026-12-05T22:17:26+00:00
 K-126,baseline,3,nvidia/nemotron-3.5-lightning:free,T2 R2.1,False,False,False,,8218,27.35,,2026-12-05T22:17:30+00:00

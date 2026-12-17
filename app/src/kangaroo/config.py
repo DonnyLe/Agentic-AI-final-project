@@ -48,10 +48,12 @@ ENV_FILE = APP_DIR / (".env.prod" if os.environ.get("KANGAROO_ENV") == "prod" el
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 XAI_BASE_URL = "https://api.x.ai/v1"
 OPENAI_BASE_URL = "https://api.openai.com/v1"
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 OPENROUTER_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
 XAI_DEFAULT_MODEL = "grok-4"
 OPENAI_DEFAULT_MODEL = "gpt-4.1-mini"
+NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 
 
 class Role(StrEnum):
@@ -83,6 +85,9 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("XAI_API_KEY", "GROK_API_KEY", "xai_api_key", "grok_api_key"),
     )
     openai_api_key: SecretStr = SecretStr("")
+    # NVIDIA API catalog (build.nvidia.com). NVIDIA_MODEL overrides its default model.
+    nvidia_api_key: SecretStr = SecretStr("")
+    nvidia_model: str = ""
 
     # Empty = provider default (OpenRouter free model, grok-4, or gpt-4.1-mini).
     kangaroo_model_default: str = ""
@@ -176,7 +181,7 @@ class Settings(BaseSettings):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def llm_provider(self) -> str:
-        """Which OpenAI-compatible provider to call: openrouter, xai, openai, or custom."""
+        """Which OpenAI-compatible provider to call: openrouter, xai, openai, nvidia, or custom."""
         url = self.llm_base_url.strip()
         if url:
             lowered = url.lower()
@@ -186,6 +191,8 @@ class Settings(BaseSettings):
                 return "xai"
             if "openai.com" in lowered:
                 return "openai"
+            if "nvidia.com" in lowered:
+                return "nvidia"
             return "custom"
 
         # Prefer the key that is actually set. OpenRouter first for backward compatibility
@@ -196,6 +203,8 @@ class Settings(BaseSettings):
             return "xai"
         if self._has(self.openai_api_key):
             return "openai"
+        if self._has(self.nvidia_api_key):
+            return "nvidia"
         return "openrouter"
 
     @computed_field  # type: ignore[prop-decorator]
@@ -208,6 +217,7 @@ class Settings(BaseSettings):
             "openrouter": OPENROUTER_BASE_URL,
             "xai": XAI_BASE_URL,
             "openai": OPENAI_BASE_URL,
+            "nvidia": NVIDIA_BASE_URL,
         }.get(self.llm_provider, OPENROUTER_BASE_URL)
 
     @computed_field  # type: ignore[prop-decorator]
@@ -218,12 +228,14 @@ class Settings(BaseSettings):
             "openrouter": self.openrouter_api_key,
             "xai": self.xai_api_key,
             "openai": self.openai_api_key,
+            "nvidia": self.nvidia_api_key,
         }
         primary = by_provider.get(self.llm_provider)
         if primary is not None and self._has(primary):
             return primary
 
-        for key in (self.openrouter_api_key, self.xai_api_key, self.openai_api_key):
+        keys = (self.openrouter_api_key, self.xai_api_key, self.openai_api_key, self.nvidia_api_key)
+        for key in keys:
             if self._has(key):
                 return key
 
@@ -235,6 +247,7 @@ class Settings(BaseSettings):
             "openrouter": OPENROUTER_DEFAULT_MODEL,
             "xai": XAI_DEFAULT_MODEL,
             "openai": OPENAI_DEFAULT_MODEL,
+            "nvidia": self.nvidia_model.strip() or NVIDIA_DEFAULT_MODEL,
         }.get(self.llm_provider, OPENROUTER_DEFAULT_MODEL)
 
     def model_for(self, role: Role) -> str:
@@ -256,7 +269,7 @@ class Settings(BaseSettings):
             return self.provider_default_model
 
         # Baked-in OpenRouter free default is wrong on xAI/OpenAI — swap it.
-        if default == OPENROUTER_DEFAULT_MODEL and self.llm_provider in {"xai", "openai"}:
+        if default == OPENROUTER_DEFAULT_MODEL and self.llm_provider in {"xai", "openai", "nvidia"}:
             return self.provider_default_model
 
         return default
