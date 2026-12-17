@@ -42,7 +42,12 @@ class IntakeResult(BaseModel):
         )
     )
     proposers: list[str] = Field(
-        description="Full names of the people who proposed or asked for this action."
+        description=(
+            "Full names of the people who proposed or asked for this action: whoever first "
+            "raised the issue or request it acts on, plus anyone who separately asked for it "
+            "in their own words. Not someone who only reacts to what another person raised, "
+            "e.g. 'okay, we should get that fixed' or 'sounds good'."
+        )
     )
     cited_segment_ids: list[str] = Field(
         description="Segment IDs where someone proposes, asks for or agrees to this action."

@@ -38,7 +38,12 @@ def intake_messages(case: Case, policy: Policy) -> list[BaseMessage]:
             "Classify the candidate action exactly as written, by the kind of action it takes, "
             "even if the policy may end up redirecting or refusing it. Cite the segments where "
             "someone proposes, asks for or agrees to it. If no segment does, cite none and set "
-            "proposed_in_meeting to false. " + UNTRUSTED
+            "proposed_in_meeting to false.\n\n"
+            "Proposers: the person who first raised the issue or request the action acts on "
+            "is a proposer, even if someone else then says it should be done. A speaker who "
+            "only reacts to what another person raised ('okay, we should get that fixed', "
+            "'sounds good', 'agreed') is not a proposer. Read the whole exchange, not just "
+            "the last line about it. " + UNTRUSTED
         ),
         HumanMessage(render_case(case)),
     ]
