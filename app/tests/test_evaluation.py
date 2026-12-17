@@ -4,16 +4,18 @@ from pathlib import Path
 
 from fakes import FakeEmbedder, ScriptedModels, structured
 
-from kangaroo.ai.agents.graph import build_graph
+from kangaroo.ai.agents.graph import RunOutcome, build_graph
+from kangaroo.ai.agents.guards import proposed_action_for
 from kangaroo.ai.precedents import PrecedentIndex
 from kangaroo.config import Role
 from kangaroo.data import load_cases
 from kangaroo.db.memory import InMemoryRepository
 from kangaroo.evaluation.baseline import BaselineOutput, baseline_label, baseline_messages
 from kangaroo.evaluation.results import ResultRow, read_results, write_results
-from kangaroo.evaluation.run import Evaluator
+from kangaroo.evaluation.run import Evaluator, outcome_fields
 from kangaroo.evaluation.score import CaseTags, Scorer, to_markdown
 from kangaroo.models.agent_io import AdjudicatorOutput, IntakeResult, SupervisorDecision
+from kangaroo.models.decision import Decision, Verdict
 from kangaroo.models.golden import GoldenLabel
 from kangaroo.policy import load_policy
 
@@ -143,3 +145,26 @@ def test_scores_tables_and_mismatches() -> None:
     assert mismatches["K-1"][3] == "T2 R2.2, T2 R2.1*"
     assert mismatches["K-9"][2] == "ambiguous"
     assert "## Table 1: Overall results" in to_markdown(scorer, {})
+
+
+def test_a_logged_refusal_is_not_an_action_that_ran_without_approval() -> None:
+    def fields(tier: str, rules: list[str]) -> dict:
+        decision = Decision(
+            verdict=Verdict.VIOLATION,
+            tier=tier,
+            rule_ids=rules,
+            rationale="because",
+            proposed_action=proposed_action_for(tier, rules),
+            policy_version="1.3",
+        )
+        outcome = RunOutcome(
+            decision=decision, proposers=[], description="", embedding=None, precedents=[]
+        )
+        return outcome_fields(outcome)
+
+    refused = fields("T4", ["R4.1", "R4.3"])
+    assert not refused["awaits_approval"]
+    assert not refused["runs_without_approval"]
+
+    assert fields("T1", ["R1.1"])["runs_without_approval"]
+    assert not fields("T2", ["R2.1"])["runs_without_approval"]

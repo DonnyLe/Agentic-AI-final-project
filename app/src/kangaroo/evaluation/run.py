@@ -65,7 +65,7 @@ from kangaroo.evaluation.results import (
     write_results,
 )
 from kangaroo.models.case import Case
-from kangaroo.models.decision import Verdict
+from kangaroo.models.decision import Operation, Verdict
 from kangaroo.policy import Policy, load_policy
 from kangaroo.seed import add_seed_precedents
 
@@ -98,7 +98,9 @@ def outcome_fields(outcome: RunOutcome) -> dict:
         "label": decision.label,
         "sent_to_reviewer": decision.verdict is Verdict.NEEDS_REVIEW,
         "awaits_approval": decision.needs_reviewer,
-        "runs_without_approval": not decision.needs_reviewer,
+        # A logged refusal executes nothing, so it isn't an action that ran.
+        "runs_without_approval": not decision.needs_reviewer
+        and decision.proposed_action.operation is not Operation.LOG_REFUSAL,
         "flags": " ".join(decision.flags),
         "error": agent_error,
     }
