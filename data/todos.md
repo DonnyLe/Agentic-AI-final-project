@@ -13,7 +13,7 @@ Checked against the current files and the assignment instructions on 2026-11-08.
 - [x] Internal checker supports the current corpus schema and space-separated labels.
 - [x] `scripts/make_labeler_packet.py` supports argparse and `--help`.
 - [x] `python3 scripts/check_corpus.py` returns PASS.
-- [x] `python3 scripts/check_file.py` reports that all corpus minimums are met and no cases lack a reviewer.
+- [x] `python3 scripts/check_corpus.py` reports that all corpus minimums are met and no cases lack a reviewer.
 
 These checks verify recorded completion and file structure. The team must confirm that the required human review and independent labeling actually happened.
 

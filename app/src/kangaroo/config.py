@@ -106,8 +106,7 @@ class Settings(BaseSettings):
     # Shared across roles; OpenRouter's free tier allows about 20 requests a minute.
     llm_requests_per_minute: float = 16
 
-    # Workers AI: precedent embeddings, and the Clef-flash decision model
-    # (kangaroo.ai.decision_model).
+    # Workers AI: precedent embeddings.
     cloudflare_account_id: str = ""
     cloudflare_api_token: SecretStr = SecretStr("")
     kangaroo_embedding_model: str = "@cf/baai/bge-base-en-v1.5"

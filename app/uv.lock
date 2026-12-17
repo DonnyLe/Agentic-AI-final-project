@@ -266,23 +266,6 @@ wheels = [
 ]
 
 [[package]]
-name = "cloudflare"
-version = "5.10.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "anyio" },
-    { name = "distro" },
-    { name = "httpx" },
-    { name = "pydantic" },
-    { name = "sniffio" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/0c/e8/5188c42b346a29f018b397d3b4cd587cf386902b459d04bed5774915c525/cloudflare-5.10.0.tar.gz", hash = "sha256:3e1ac8f71f5098dc3541bfd77ae0d3abd710aebef48093021e7d37f6bb584ca0", size = 3797753, upload-time = "2026-11-05T21:53:28.667Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/9e/99/79f0a4b4c578aba2900101ac7dafc1e14a4c9c27d851e0e0eaeba04510fa/cloudflare-5.10.0-py3-none-any.whl", hash = "sha256:a5441bf00050e35fcf589123ecbfb740c22b54207d3ee27b0b1857fc7427e525", size = 7935466, upload-time = "2026-11-05T21:53:26.503Z" },
-]
-
-[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -827,7 +810,6 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "anyio" },
-    { name = "cloudflare" },
     { name = "cryptography" },
     { name = "deepagents" },
     { name = "fastapi" },
@@ -860,7 +842,6 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.1,<2" },
     { name = "anyio", specifier = ">=4.10,<5" },
-    { name = "cloudflare", specifier = ">=5.10.0,<6" },
     { name = "cryptography", specifier = ">=44,<47" },
     { name = "deepagents", specifier = ">=0.7.53,<0.8" },
     { name = "fastapi", specifier = ">=0.163.1,<0.164" },

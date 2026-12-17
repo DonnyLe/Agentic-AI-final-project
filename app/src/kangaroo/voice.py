@@ -78,8 +78,10 @@ def can_use_voice(evaluation: EvaluationRecord) -> bool:
 def spoken_variables(
     evaluation: EvaluationRecord, candidate_action: str, approver: str
 ) -> dict[str, str]:
-    """`approver` is one name, or several joined as "Tom or Priya"."""
-    """What the agent says, kept short because spoken characters cost credits."""
+    """What the agent says, kept short because spoken characters cost credits.
+
+    `approver` is one name, or several joined as "Tom or Priya".
+    """
     action = evaluation.proposed_action
     result = "No policy problem found." if evaluation.label == "none" else evaluation.rationale
 
